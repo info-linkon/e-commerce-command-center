@@ -224,19 +224,66 @@ window.__fitLabels = function () {
 };
 `;
 
-export function buildDeliveryLabelsHtml(labels: DeliveryLabelData[], logoSrc = ""): string {
+// Phone/tablet tab: a big print button (a real tap is the most reliable way to open the
+// print dialog on iOS/Android) plus an automatic attempt once fonts are loaded.
+const MOBILE_STYLES = `
+  @media screen {
+    body { padding: 64px 8px 16px; }
+    .label { margin: 0 auto 12px; zoom: var(--label-zoom, 1); }
+  }
+  .print-toolbar {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 10; display: flex; gap: 8px; justify-content: center;
+    padding: 10px; background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.15); font-family: "Cairo", Arial, sans-serif;
+  }
+  .print-toolbar button {
+    font: inherit; font-size: 17px; font-weight: 800; border: 0; border-radius: 10px; padding: 10px 18px; cursor: pointer;
+  }
+  .print-toolbar .print { background: #000; color: #fff; flex: 1; max-width: 320px; }
+  .print-toolbar .close { background: #e5e5e5; color: #000; }
+  @media print { .print-toolbar { display: none !important; } }
+`;
+
+const MOBILE_SCRIPT = `
+  (function () {
+    var fitted = false;
+    function fit() { if (!fitted) { fitted = true; try { window.__fitLabels && window.__fitLabels(); } catch (e) {} } }
+    // Shrink labels on screen to fit narrow phones (print size is unaffected).
+    function fitScreen() {
+      var l = document.querySelector("section.label");
+      if (!l) return;
+      var z = Math.min(1, (window.innerWidth - 16) / l.offsetWidth);
+      document.documentElement.style.setProperty("--label-zoom", String(z));
+    }
+    window.addEventListener("resize", fitScreen);
+    window.__printNow = function () { fit(); window.focus(); window.print(); };
+    window.addEventListener("load", function () {
+      var ready = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
+      Promise.race([ready, new Promise(function (r) { setTimeout(r, 3000); })]).then(function () {
+        fit();
+        fitScreen();
+        setTimeout(function () { try { window.print(); } catch (e) {} }, 300);
+      });
+    });
+  })();
+`;
+
+export function buildDeliveryLabelsHtml(labels: DeliveryLabelData[], logoSrc = "", opts: { mobile?: boolean } = {}): string {
+  const mobile = !!opts.mobile;
   return `<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>מדבקות משלוח</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;800&display=swap" rel="stylesheet" />
-<style>${STYLES}</style>
+<style>${STYLES}${mobile ? MOBILE_STYLES : ""}</style>
 </head>
 <body>
+${mobile ? `<div class="print-toolbar"><button class="print" onclick="window.__printNow()">🖨️ הדפס · طباعة</button><button class="close" onclick="window.close()">✕</button></div>` : ""}
 ${labels.map((l) => labelHtml(l, logoSrc)).join("\n")}
 <script>${FIT_SCRIPT}</script>
+${mobile ? `<script>${MOBILE_SCRIPT}</script>` : ""}
 </body>
 </html>`;
 }
@@ -245,7 +292,9 @@ let logoDataUrl: Promise<string> | null = null;
 /** Logo as a data: URL, so the print document never depends on loading it over the network. */
 function getLogoDataUrl(): Promise<string> {
   if (!logoDataUrl) {
-    logoDataUrl = fetch(new URL(logoUrl, window.location.origin).toString())
+    // Never let the logo break printing: any failure → print without it.
+    logoDataUrl = Promise.resolve()
+      .then(() => fetch(new URL(logoUrl, window.location.href).toString()))
       .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(String(r.status)))))
       .then(
         (blob) =>
@@ -264,18 +313,54 @@ function getLogoDataUrl(): Promise<string> {
   return logoDataUrl;
 }
 
+/** Phones and tablets (incl. iPadOS, which reports itself as a Mac). */
+export function isMobileDevice(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || (/Macintosh/.test(ua) && (navigator.maxTouchPoints || 0) > 1);
+}
+
 /**
- * Prints labels through a hidden iframe (no new window / tab).
- * With Chrome started with --kiosk-printing this prints straight to the default
- * printer with no dialog; otherwise the normal print dialog opens.
+ * Prints labels.
+ * - Desktop: through a hidden iframe (no new window). With Chrome started with
+ *   --kiosk-printing this prints straight to the default printer with no dialog.
+ * - Phone/tablet: mobile browsers don't print hidden iframes, so the labels open
+ *   in a new tab with a big print button (and an automatic print attempt).
+ *   The tab is opened synchronously, before any await, so it counts as part of
+ *   the user's tap and isn't blocked as a popup.
  */
 export async function printDeliveryLabels(
   load: DeliveryLabelData[] | (() => Promise<DeliveryLabelData[]>),
   options: { packages?: number } = {},
 ): Promise<void> {
-  const [loaded, logo] = await Promise.all([typeof load === "function" ? load() : Promise.resolve(load), getLogoDataUrl()]);
-  if (!loaded.length) throw new Error("אין משלוחים להדפסה");
-  const labels = options.packages && options.packages > 1 ? expandPackages(loaded, options.packages) : loaded;
+  const mobile = isMobileDevice();
+  const tab = mobile ? window.open("", "_blank") : null;
+  if (mobile && !tab) throw new Error("הדפדפן חסם פתיחת חלון — אפשר חלונות קופצים לאתר ונסה שוב");
+  if (tab) {
+    tab.document.write('<p dir="rtl" style="font-family:sans-serif;padding:24px;font-size:18px">טוען מדבקות…</p>');
+    tab.document.close();
+  }
+
+  let labels: DeliveryLabelData[];
+  let logo: string;
+  try {
+    const [loaded, logoData] = await Promise.all([typeof load === "function" ? load() : Promise.resolve(load), getLogoDataUrl()]);
+    if (!loaded.length) throw new Error("אין משלוחים להדפסה");
+    labels = options.packages && options.packages > 1 ? expandPackages(loaded, options.packages) : loaded;
+    logo = logoData;
+  } catch (e) {
+    tab?.close();
+    throw e;
+  }
+
+  if (tab) {
+    // Load as a real page (Blob URL) rather than document.write, so its scripts
+    // (fit + print button + auto print) run reliably in mobile browsers.
+    const blobUrl = URL.createObjectURL(new Blob([buildDeliveryLabelsHtml(labels, logo, { mobile: true })], { type: "text/html;charset=utf-8" }));
+    tab.location.replace(blobUrl);
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 120_000);
+    return;
+  }
 
   const iframe = document.createElement("iframe");
   iframe.setAttribute("aria-hidden", "true");
