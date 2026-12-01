@@ -30,6 +30,8 @@ export function useCreateExpense() {
       document_url?: string;
       document_file?: File;
       created_at?: string;
+      category?: string;
+      order_id?: string | null;
     }) => {
       let fileUrl: string | null = null;
 
@@ -55,6 +57,8 @@ export function useCreateExpense() {
         cash_register_id: input.cash_register_id || null,
         document_url: input.document_url || null,
         document_file: fileUrl,
+        category: input.category || "other",
+        order_id: input.order_id || null,
         ...(input.created_at ? { created_at: input.created_at } : {}),
       });
       if (error) throw error;
@@ -96,6 +100,7 @@ export function useUpdateExpense() {
       document_file?: File | null;
       remove_document?: boolean;
       created_at?: string;
+      category?: string;
     }) => {
       // Load existing expense to compute cash register delta
       const { data: existing, error: loadError } = await supabase
@@ -129,6 +134,7 @@ export function useUpdateExpense() {
         cash_register_id: input.cash_register_id || null,
       };
       if (fileUrl !== undefined) updatePayload.document_file = fileUrl;
+      if (input.category) updatePayload.category = input.category;
       if (input.created_at) updatePayload.created_at = input.created_at;
 
       const { error } = await supabase.from("expenses").update(updatePayload).eq("id", input.id);
@@ -217,5 +223,22 @@ export function useDeleteExpense() {
       toast.success("ההוצאה נמחקה");
     },
     onError: (err: any) => toast.error(String(err?.message || "").includes("CASH_PERIOD_LOCKED") ? "שגיאה: התקופה נעולה (בוצעה סגירת חודש לקופה). יש לפתוח מחדש את הסגירה כדי לערוך." : "שגיאה במחיקת הוצאה"),
+  });
+}
+
+/** Change only the category — allowed even for expenses in a closed cash period. */
+export function useUpdateExpenseCategory() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, category }: { id: string; category: string }) => {
+      const { error } = await supabase.from("expenses").update({ category }).eq("id", id);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["expenses"] });
+      qc.invalidateQueries({ queryKey: ["report-expenses"] });
+      toast.success("הקטגוריה עודכנה");
+    },
+    onError: () => toast.error("שגיאה בעדכון קטגוריה"),
   });
 }

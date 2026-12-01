@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { expenseCategoryLabel, isRealExpense } from "@/lib/expense-categories";
 import { TrendingDown } from "lucide-react";
 
 const sourceLabels: Record<string, string> = { credit_card: "כרטיס אשראי", cash_register: "קופה" };
@@ -30,16 +31,27 @@ export default function ExpensesTab({ startDate, endDate }: Props) {
     },
   });
 
-  const total = useMemo(() => expenses?.reduce((s, e) => s + Number(e.amount), 0) || 0, [expenses]);
+  // Bank deposits aren't expenses — shown separately, excluded from totals and the chart.
+  const realExpenses = useMemo(() => (expenses || []).filter((e: any) => isRealExpense(e.category)), [expenses]);
+  const total = useMemo(() => realExpenses.reduce((s, e) => s + Number(e.amount), 0), [realExpenses]);
+  const deposits = useMemo(
+    () => (expenses || []).filter((e: any) => !isRealExpense(e.category)).reduce((s, e) => s + Number(e.amount), 0),
+    [expenses],
+  );
+  const byCategory = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const e of realExpenses as any[]) map[e.category || "other"] = (map[e.category || "other"] || 0) + Number(e.amount);
+    return Object.entries(map).sort((a, b) => b[1] - a[1]);
+  }, [realExpenses]);
 
   const byDate = useMemo(() => {
     const map: Record<string, number> = {};
-    for (const e of expenses || []) {
+    for (const e of realExpenses) {
       const date = new Date(e.created_at).toLocaleDateString("he-IL");
       map[date] = (map[date] || 0) + Number(e.amount);
     }
     return Object.entries(map).map(([date, amount]) => ({ date, amount }));
-  }, [expenses]);
+  }, [realExpenses]);
 
   return (
     <div className="space-y-6" dir="rtl">
@@ -50,6 +62,14 @@ export default function ExpensesTab({ startDate, endDate }: Props) {
             <TrendingDown className="h-5 w-5 text-red-500" />
             <span className="text-muted-foreground">סה״כ הוצאות בתקופה</span>
           </div>
+        </CardContent>
+        <CardContent className="px-4 pb-4 pt-0 flex flex-wrap gap-2 text-sm">
+          {byCategory.map(([cat, amount]) => (
+            <Badge key={cat} variant="secondary">{expenseCategoryLabel(cat)}: ₪{amount.toFixed(0)}</Badge>
+          ))}
+          {deposits > 0 && (
+            <Badge variant="outline">הפקדות לבנק (לא נספרות כהוצאה): ₪{deposits.toFixed(0)}</Badge>
+          )}
         </CardContent>
       </Card>
 
@@ -76,6 +96,7 @@ export default function ExpensesTab({ startDate, endDate }: Props) {
               <TableRow>
                 <TableHead>תאריך</TableHead>
                 <TableHead>תיאור</TableHead>
+                <TableHead>קטגוריה</TableHead>
                 <TableHead>מקור תשלום</TableHead>
                 <TableHead>קופה</TableHead>
                 <TableHead>סכום</TableHead>
@@ -83,11 +104,12 @@ export default function ExpensesTab({ startDate, endDate }: Props) {
             </TableHeader>
             <TableBody>
               {!(expenses?.length) ? (
-                <TableRow><TableCell colSpan={5} className="text-center py-4 text-muted-foreground">אין הוצאות</TableCell></TableRow>
+                <TableRow><TableCell colSpan={6} className="text-center py-4 text-muted-foreground">אין הוצאות</TableCell></TableRow>
               ) : expenses.map((e: any) => (
                 <TableRow key={e.id}>
                   <TableCell className="text-xs">{new Date(e.created_at).toLocaleDateString("he-IL")}</TableCell>
                   <TableCell className="font-medium">{e.description}</TableCell>
+                  <TableCell><Badge variant={isRealExpense(e.category) ? "secondary" : "outline"}>{expenseCategoryLabel(e.category)}</Badge></TableCell>
                   <TableCell><Badge variant="outline">{sourceLabels[e.payment_source] || e.payment_source}</Badge></TableCell>
                   <TableCell>{e.cash_registers?.name || "—"}</TableCell>
                   <TableCell className="font-medium text-red-500">₪{Number(e.amount).toFixed(0)}</TableCell>

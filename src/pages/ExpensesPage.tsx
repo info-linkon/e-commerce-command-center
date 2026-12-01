@@ -23,7 +23,8 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { cn } from "@/lib/utils";
-import { useExpenses, useCreateExpense, useUpdateExpense, useDeleteExpense } from "@/hooks/useExpenses";
+import { useExpenses, useCreateExpense, useUpdateExpense, useDeleteExpense, useUpdateExpenseCategory } from "@/hooks/useExpenses";
+import { EXPENSE_CATEGORIES, isRealExpense } from "@/lib/expense-categories";
 import { useUserNames } from "@/hooks/useUserNames";
 import { useCashRegisters } from "@/hooks/useCashRegisters";
 
@@ -43,6 +44,7 @@ const ExpensesPage = ({ embedded = false }: { embedded?: boolean }) => {
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [description, setDescription] = useState("");
+  const [category, setCategory] = useState("");
   const [amount, setAmount] = useState("");
   const [source, setSource] = useState<string>("credit_card");
   const [registerId, setRegisterId] = useState("");
@@ -56,6 +58,7 @@ const ExpensesPage = ({ embedded = false }: { embedded?: boolean }) => {
   const resetForm = () => {
     setEditingId(null);
     setDescription("");
+    setCategory("");
     setAmount("");
     setSource("credit_card");
     setRegisterId("");
@@ -72,6 +75,7 @@ const ExpensesPage = ({ embedded = false }: { embedded?: boolean }) => {
   const startEdit = (e: any) => {
     setEditingId(e.id);
     setDescription(e.description);
+    setCategory(e.category || "other");
     setAmount(String(e.amount));
     setSource(e.payment_source);
     setRegisterId(e.cash_register_id || "");
@@ -83,9 +87,10 @@ const ExpensesPage = ({ embedded = false }: { embedded?: boolean }) => {
   };
 
   const handleSubmit = () => {
-    if (!description.trim() || !amount) return;
+    if (!description.trim() || !amount || !category) return;
     const payload = {
       description: description.trim(),
+      category,
       amount: parseFloat(amount),
       payment_source: source as any,
       cash_register_id: source === "cash_register" ? registerId || null : null,
@@ -110,7 +115,17 @@ const ExpensesPage = ({ embedded = false }: { embedded?: boolean }) => {
     }
   };
 
-  const totalExpenses = expenses?.reduce((s, e) => s + Number(e.amount), 0) || 0;
+  // Bank deposits aren't expenses — not counted in the total.
+  const totalExpenses = expenses?.filter((e: any) => isRealExpense(e.category)).reduce((s, e) => s + Number(e.amount), 0) || 0;
+  const updateCategory = useUpdateExpenseCategory();
+  const categorySelect = (e: any, className = "h-8 w-[130px] text-xs") => (
+    <Select value={e.category || "other"} onValueChange={(v) => updateCategory.mutate({ id: e.id, category: v })}>
+      <SelectTrigger className={className}><SelectValue /></SelectTrigger>
+      <SelectContent>
+        {EXPENSE_CATEGORIES.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}
+      </SelectContent>
+    </Select>
+  );
   const pending = createExpense.isPending || updateExpense.isPending;
 
   return (
@@ -124,7 +139,7 @@ const ExpensesPage = ({ embedded = false }: { embedded?: boolean }) => {
             </h1>
           )}
           <p className="text-sm text-muted-foreground mt-1">
-            סה״כ: ₪{totalExpenses.toFixed(2)}
+            סה״כ: ₪{totalExpenses.toFixed(2)} <span className="text-xs">(ללא הפקדות לבנק)</span>
           </p>
         </div>
         <Dialog open={open} onOpenChange={setOpen}>
@@ -139,6 +154,18 @@ const ExpensesPage = ({ embedded = false }: { embedded?: boolean }) => {
               <div>
                 <Label>תיאור</Label>
                 <Textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="תיאור ההוצאה" rows={2} />
+              </div>
+              <div>
+                <Label>קטגוריה *</Label>
+                <Select value={category} onValueChange={setCategory}>
+                  <SelectTrigger><SelectValue placeholder="בחר קטגוריה..." /></SelectTrigger>
+                  <SelectContent>
+                    {EXPENSE_CATEGORIES.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+                {category === "bank_deposit" && (
+                  <p className="text-xs text-muted-foreground mt-1">הפקדה לבנק לא נספרת כהוצאה בדוחות.</p>
+                )}
               </div>
               <div>
                 <Label>סכום</Label>
@@ -234,7 +261,7 @@ const ExpensesPage = ({ embedded = false }: { embedded?: boolean }) => {
               </div>
               <Button
                 onClick={handleSubmit}
-                disabled={!description.trim() || !amount || pending || (source === "cash_register" && !registerId)}
+                disabled={!description.trim() || !amount || !category || pending || (source === "cash_register" && !registerId)}
                 className="w-full"
               >
                 {pending ? "שומר..." : editingId ? "עדכן הוצאה" : "רשום הוצאה"}
@@ -259,6 +286,7 @@ const ExpensesPage = ({ embedded = false }: { embedded?: boolean }) => {
                 </Badge>
                 <span className="font-medium flex-1 text-right">{e.description}</span>
               </div>
+              <div className="mt-2">{categorySelect(e, "h-8 w-full text-xs")}</div>
               <div className="flex justify-between items-center mt-2 text-sm">
                 <span className="text-muted-foreground text-xs">{new Date(e.created_at).toLocaleDateString("he-IL")}</span>
                 <span className="font-bold">₪{Number(e.amount).toFixed(2)}</span>
@@ -288,6 +316,7 @@ const ExpensesPage = ({ embedded = false }: { embedded?: boolean }) => {
               <TableHeader>
                 <TableRow>
                   <TableHead>תיאור</TableHead>
+                  <TableHead>קטגוריה</TableHead>
                   <TableHead>סכום</TableHead>
                   <TableHead>מקור</TableHead>
                   <TableHead>תאריך</TableHead>
@@ -300,6 +329,7 @@ const ExpensesPage = ({ embedded = false }: { embedded?: boolean }) => {
                 {expenses.map((e: any) => (
                   <TableRow key={e.id}>
                     <TableCell>{e.description}</TableCell>
+                    <TableCell>{categorySelect(e)}</TableCell>
                     <TableCell className="font-medium">₪{Number(e.amount).toFixed(2)}</TableCell>
                     <TableCell>
                       <Badge variant="outline">

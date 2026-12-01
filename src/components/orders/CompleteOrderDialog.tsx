@@ -123,7 +123,8 @@ export default function CompleteOrderDialog({
         const { data: existing } = await supabase
           .from("expenses")
           .select("id")
-          .like("description", `משלוח להזמנה #${orderNumber}%`)
+          .or(`order_id.eq.${orderId},description.like.משלוח להזמנה #${orderNumber}%`)
+          .eq("category", "shipping")
           .limit(1);
         if (!existing || existing.length === 0) {
           await createExpense.mutateAsync({
@@ -131,6 +132,8 @@ export default function CompleteOrderDialog({
             amount: cost,
             payment_source: "cash_register",
             cash_register_id: shippingRegisterId,
+            category: "shipping",
+            order_id: orderId,
           });
         }
       }
