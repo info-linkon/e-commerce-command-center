@@ -110,7 +110,8 @@ export default function ProfitabilityTab({ startDate, endDate }: Props) {
         byProduct[key].cost += cost;
       }
 
-      let expQ = supabase.from("expenses").select("amount").gte("created_at", startDate);
+      // Bank deposits move money; they aren't expenses.
+      let expQ = supabase.from("expenses").select("amount").neq("category", "bank_deposit").gte("created_at", startDate);
       if (endDate) expQ = expQ.lte("created_at", endDate);
       const { data: expData } = await expQ;
       const totalExpenses = expData?.reduce((s, e) => s + Number(e.amount), 0) || 0;

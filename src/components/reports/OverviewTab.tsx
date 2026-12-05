@@ -83,6 +83,7 @@ export default function OverviewTab({ startDate, endDate }: Props) {
       let q = supabase
         .from("expenses")
         .select("amount")
+        .neq("category", "bank_deposit") // deposits to the bank aren't expenses
         .gte("created_at", startDate);
       if (endDate) q = q.lte("created_at", endDate);
       const { data, error } = await q;

@@ -700,34 +700,40 @@ export type Database = {
         Row: {
           amount: number
           cash_register_id: string | null
+          category: string
           created_at: string
           created_by: string | null
           description: string
           document_file: string | null
           document_url: string | null
           id: string
+          order_id: string | null
           payment_source: Database["public"]["Enums"]["expense_payment_source"]
         }
         Insert: {
           amount: number
           cash_register_id?: string | null
+          category?: string
           created_at?: string
           created_by?: string | null
           description: string
           document_file?: string | null
           document_url?: string | null
           id?: string
+          order_id?: string | null
           payment_source: Database["public"]["Enums"]["expense_payment_source"]
         }
         Update: {
           amount?: number
           cash_register_id?: string | null
+          category?: string
           created_at?: string
           created_by?: string | null
           description?: string
           document_file?: string | null
           document_url?: string | null
           id?: string
+          order_id?: string | null
           payment_source?: Database["public"]["Enums"]["expense_payment_source"]
         }
         Relationships: [
@@ -1228,6 +1234,8 @@ export type Database = {
           assigned_warehouse_id: string | null
           cancelled_by: string | null
           cash_register_id: string | null
+          company_name: string | null
+          company_tax_id: string | null
           completed_by: string | null
           created_at: string
           created_by: string | null
@@ -1271,6 +1279,8 @@ export type Database = {
           assigned_warehouse_id?: string | null
           cancelled_by?: string | null
           cash_register_id?: string | null
+          company_name?: string | null
+          company_tax_id?: string | null
           completed_by?: string | null
           created_at?: string
           created_by?: string | null
@@ -1314,6 +1324,8 @@ export type Database = {
           assigned_warehouse_id?: string | null
           cancelled_by?: string | null
           cash_register_id?: string | null
+          company_name?: string | null
+          company_tax_id?: string | null
           completed_by?: string | null
           created_at?: string
           created_by?: string | null

@@ -8,12 +8,14 @@
 //   which only the service role can call. Rotate by updating the Vault secret.
 // - verify_jwt = false (Claude connectors don't send Supabase JWTs).
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import {
+  TZ, NON_SALE_STATUSES, dateProps, range, israelDay, weekStart, fetchAll, clamp, round2, itemName, type Tool,
+} from "./shared.ts";
+import { FINANCE_TOOLS } from "./finance.ts";
+import { META_TOOLS } from "./meta.ts";
 
-const SERVER_INFO = { name: "elwejha-store-data", version: "1.0.0" };
+const SERVER_INFO = { name: "elwejha-store-data", version: "1.1.0" };
 const SUPPORTED_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-const TZ = "Asia/Jerusalem";
-// Same definition as the CRM sales reports: these never count as sales.
-const NON_SALE_STATUSES = ["cancelled", "unfulfilled", "external_unfulfilled"];
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -24,89 +26,7 @@ const cors = {
 const jsonResponse = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
 
-// ---------- helpers ----------
-
-/** Offset like "+02:00" for Asia/Jerusalem on a given date. */
-function tzOffset(date: Date): string {
-  const part = new Intl.DateTimeFormat("en-US", { timeZone: TZ, timeZoneName: "longOffset" })
-    .formatToParts(date)
-    .find((p) => p.type === "timeZoneName")?.value || "GMT+02:00";
-  const m = part.match(/GMT([+-]\d{2}):?(\d{2})?/);
-  return m ? `${m[1]}:${m[2] || "00"}` : "+02:00";
-}
-
-/** "YYYY-MM-DD" (Israel time) → ISO timestamp at start of that day; endOfDay → start of next day. */
-function dayBoundary(day: string, endOfDay = false): string {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error(`Invalid date "${day}", expected YYYY-MM-DD`);
-  const d = new Date(`${day}T12:00:00Z`);
-  if (endOfDay) d.setUTCDate(d.getUTCDate() + 1);
-  const ymd = d.toISOString().slice(0, 10);
-  return new Date(`${ymd}T00:00:00${tzOffset(d)}`).toISOString();
-}
-
-function israelDay(iso: string): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
-}
-
-function todayIsrael(): string {
-  return israelDay(new Date().toISOString());
-}
-
-function addDays(day: string, n: number): string {
-  const d = new Date(`${day}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + n);
-  return d.toISOString().slice(0, 10);
-}
-
-function range(args: Record<string, unknown>, defaultDays = 30) {
-  const to = (args.to as string) || todayIsrael();
-  const from = (args.from as string) || addDays(to, -(defaultDays - 1));
-  return { from, to, fromIso: dayBoundary(from), toIso: dayBoundary(to, true) };
-}
-
-const clamp = (v: unknown, def: number, max: number) => Math.max(1, Math.min(max, Math.floor(Number(v) || def)));
-const round2 = (n: number) => Math.round(n * 100) / 100;
-
-/** Fetch all rows of a query in pages (capped). */
-async function fetchAll<T>(build: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>, cap = 20000): Promise<T[]> {
-  const out: T[] = [];
-  const page = 1000;
-  for (let i = 0; i < cap; i += page) {
-    const { data, error } = await build(i, i + page - 1);
-    if (error) throw new Error((error as { message?: string }).message || String(error));
-    out.push(...(data || []));
-    if (!data || data.length < page) break;
-  }
-  return out;
-}
-
-const itemName = (i: any) =>
-  i.product_variations?.products?.name ||
-  i.bundle_variations?.name_he ||
-  i.bundle_variations?.name ||
-  i.product_variations?.name ||
-  "";
-
-function weekStart(day: string): string {
-  const d = new Date(`${day}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() - d.getUTCDay()); // weeks start on Sunday (Israel)
-  return d.toISOString().slice(0, 10);
-}
-
 // ---------- tools ----------
-
-type Tool = {
-  name: string;
-  title: string;
-  description: string;
-  inputSchema: Record<string, unknown>;
-  run: (db: SupabaseClient, args: Record<string, any>) => Promise<unknown>;
-};
-
-const dateProps = {
-  from: { type: "string", description: "Start date YYYY-MM-DD (Israel time). Default: 30 days before `to`." },
-  to: { type: "string", description: "End date YYYY-MM-DD inclusive (Israel time). Default: today." },
-};
 
 const TOOLS: Tool[] = [
   {
@@ -398,32 +318,49 @@ const TOOLS: Tool[] = [
   {
     name: "payments_and_expenses",
     title: "Payments & expenses",
-    description: "Money in (payments by method and cash register) and money out (expenses) for a date range.",
-    inputSchema: { type: "object", properties: { ...dateProps } },
+    description:
+      "Money in (payments by method and cash register) and money out (expenses by category: shipping / salary / marketing / other) for a date range. Bank deposits (category bank_deposit) are money moved to the bank — reported separately and NOT included in expenses_total.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...dateProps,
+        category: { type: "string", enum: ["shipping", "salary", "marketing", "bank_deposit", "other"], description: "Only list expenses of this category." },
+      },
+    },
     run: async (db, args) => {
       const r = range(args);
       const payments = await fetchAll<any>((a, b) =>
         db.from("payments").select("amount, payment_method, cash_registers(name)").gte("created_at", r.fromIso).lt("created_at", r.toIso).range(a, b));
       const expenses = await fetchAll<any>((a, b) =>
-        db.from("expenses").select("amount, description, payment_source, created_at, cash_registers(name)").gte("created_at", r.fromIso).lt("created_at", r.toIso).order("created_at").range(a, b));
+        db.from("expenses").select("amount, description, category, payment_source, created_at, cash_registers(name), orders(order_number)").gte("created_at", r.fromIso).lt("created_at", r.toIso).order("created_at").range(a, b));
       const group = (xs: any[], key: (x: any) => string) => {
         const m = new Map<string, number>();
         for (const x of xs) m.set(key(x) || "unknown", (m.get(key(x) || "unknown") || 0) + Number(x.amount || 0));
         return [...m.entries()].map(([k, v]) => ({ key: k, amount: round2(v) }));
       };
+      const real = expenses.filter((e) => e.category !== "bank_deposit");
+      const deposits = expenses.filter((e) => e.category === "bank_deposit");
+      const listed = args.category ? expenses.filter((e) => e.category === args.category) : expenses;
       return {
         from: r.from, to: r.to, currency: "ILS",
         payments_total: round2(payments.reduce((s, p) => s + Number(p.amount || 0), 0)),
         payments_by_method: group(payments, (p) => p.payment_method),
         payments_by_register: group(payments, (p) => p.cash_registers?.name),
-        expenses_total: round2(expenses.reduce((s, e) => s + Number(e.amount || 0), 0)),
-        expenses: expenses.slice(0, 200).map((e) => ({ date: israelDay(e.created_at), amount: e.amount, description: e.description, source: e.payment_source, register: e.cash_registers?.name || null })),
+        expenses_total: round2(real.reduce((s, e) => s + Number(e.amount || 0), 0)),
+        expenses_by_category: group(real, (e) => e.category),
+        bank_deposits_total: round2(deposits.reduce((s, e) => s + Number(e.amount || 0), 0)),
+        expenses: listed.slice(0, 300).map((e) => ({
+          date: israelDay(e.created_at), amount: e.amount, category: e.category, description: e.description,
+          order_number: e.orders?.order_number ?? null, source: e.payment_source, register: e.cash_registers?.name || null,
+        })),
       };
     },
   },
+
 ];
 
-const TOOL_MAP = new Map(TOOLS.map((t) => [t.name, t]));
+const ALL_TOOLS: Tool[] = [...TOOLS, ...FINANCE_TOOLS, ...META_TOOLS];
+const TOOL_MAP = new Map(ALL_TOOLS.map((t) => [t.name, t]));
 
 // ---------- JSON-RPC / MCP ----------
 
@@ -444,14 +381,14 @@ async function handleRpc(db: SupabaseClient, msg: any): Promise<any | null> {
         capabilities: { tools: { listChanged: false } },
         serverInfo: SERVER_INFO,
         instructions:
-          "Read-only access to the Elwejha store data (CRM): sales, orders, products, stock, customers, deliveries, payments and expenses. Amounts are in ILS (₪); dates are Israel time (YYYY-MM-DD). Sales exclude cancelled, unfulfilled and deleted orders, matching the CRM reports. Nothing can be changed through this server.",
+          "Read-only access to the Elwejha store data (CRM): sales, orders, products, stock, customers, deliveries, payments, expenses, profitability, monthly P&L, shipping costs — and Meta (ads, pixel, Facebook Page, Instagram). Amounts are in ILS (₪); dates are Israel time (YYYY-MM-DD). Sales exclude cancelled, unfulfilled and deleted orders, matching the CRM reports. Nothing can be changed through this server.",
       });
     }
     case "ping":
       return ok({});
     case "tools/list":
       return ok({
-        tools: TOOLS.map((t) => ({
+        tools: ALL_TOOLS.map((t) => ({
           name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema,
           annotations: { title: t.title, readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
         })),
@@ -463,7 +400,11 @@ async function handleRpc(db: SupabaseClient, msg: any): Promise<any | null> {
         const result = await tool.run(db, msg.params?.arguments || {});
         return ok({ content: [{ type: "text", text: JSON.stringify(result, null, 1) }] });
       } catch (e) {
-        return ok({ isError: true, content: [{ type: "text", text: e instanceof Error ? e.message : String(e) }] });
+        // Defence in depth: never echo anything that looks like a token.
+        const text = (e instanceof Error ? e.message : String(e))
+          .replace(/access_token=[^&\s"]+/g, "access_token=<token>")
+          .replace(/EAA[A-Za-z0-9]{20,}/g, "<token>");
+        return ok({ isError: true, content: [{ type: "text", text }] });
       }
     }
     case "resources/list":

@@ -5,8 +5,9 @@
 // closing the tab before the thank-you page). The edge functions know about
 // every paid/placed order, so they report it too:
 //   - cash orders  → from web-create-order, right after the order is created
-//   - credit orders → from runHypVerify (hyp-callback / hyp-notify), once HYP
-//                     confirms the payment
+//   - credit orders → from the conversions-sweep edge function (pg_cron, every
+//                     30 min) once the order is paid on HYP — the HYP payment
+//                     flow itself is intentionally left untouched
 // The browser sends the same purchase with the same ids, and each platform
 // dedupes the pair: GA4 by transaction_id, Meta by event_id (eventID),
 // TikTok by event_id.
@@ -224,7 +225,7 @@ async function readPixelId(supabase: SupabaseClient, section: string): Promise<s
 
 type PlatformResult = { platform: string; ok: boolean; skipped?: string; status?: number; detail?: string };
 
-async function sendGa4(secrets: TrackingSecrets, order: OrderForConversion, lines: Line[], ctx: TrackingContext, value: number): Promise<PlatformResult> {
+async function sendGa4(secrets: TrackingSecrets, order: OrderForConversion, lines: Line[], ctx: TrackingContext, value: number, eventTime: number): Promise<PlatformResult> {
   const apiSecret = secrets.ga4_api_secret;
   if (!apiSecret) return { platform: "ga4", ok: false, skipped: "no_api_secret" };
   const measurementId = secrets.ga4_measurement_id || DEFAULT_GA4_MEASUREMENT_ID;
@@ -247,7 +248,12 @@ async function sendGa4(secrets: TrackingSecrets, order: OrderForConversion, line
   if (ctx.ga_session_id) params.session_id = ctx.ga_session_id;
   const res = await postJson(
     `https://www.google-analytics.com/mp/collect?measurement_id=${encodeURIComponent(measurementId)}&api_secret=${encodeURIComponent(apiSecret)}`,
-    { client_id: clientId, events: [{ name: "purchase", params }] },
+    {
+      client_id: clientId,
+      // Measurement Protocol accepts back-dated events up to 72h.
+      ...(Date.now() / 1000 - eventTime < 71 * 3600 ? { timestamp_micros: eventTime * 1_000_000 } : {}),
+      events: [{ name: "purchase", params }],
+    },
   );
   return { platform: "ga4", ok: res.ok, status: res.status, detail: res.ok ? undefined : res.text };
 }
@@ -260,6 +266,7 @@ async function sendMeta(
   ctx: TrackingContext,
   value: number,
   eventId: string,
+  eventTime: number,
 ): Promise<PlatformResult> {
   const token = secrets.meta_capi_access_token;
   if (!token) return { platform: "meta", ok: false, skipped: "no_access_token" };
@@ -295,7 +302,7 @@ async function sendMeta(
 
   const event: Record<string, unknown> = {
     event_name: "Purchase",
-    event_time: Math.floor(Date.now() / 1000),
+    event_time: eventTime,
     event_id: eventId,
     action_source: "website",
     user_data: userData,
@@ -318,6 +325,7 @@ async function sendTikTok(
   ctx: TrackingContext,
   value: number,
   eventId: string,
+  eventTime: number,
 ): Promise<PlatformResult> {
   const token = secrets.tiktok_events_access_token;
   if (!token) return { platform: "tiktok", ok: false, skipped: "no_access_token" };
@@ -345,7 +353,6 @@ async function sendTikTok(
     content_type: "product",
     order_id: String(order.order_number),
   };
-  const eventTime = Math.floor(Date.now() / 1000);
   const page = ctx.page_url ? { url: ctx.page_url } : undefined;
   // The browser sends both CompletePayment and Purchase (see
   // src/lib/tiktok-pixel.ts) — mirror both with matching event ids.
@@ -375,7 +382,9 @@ async function sendTikTok(
 export async function sendServerPurchase(
   supabase: SupabaseClient,
   orderId: string,
-  opts: { trigger: string; value?: number; tracking?: TrackingContext } = { trigger: "unknown" },
+  // eventTime: unix seconds of the purchase (default now) — the sweep for card
+  // orders passes the payment time so attribution uses the real purchase time.
+  opts: { trigger: string; value?: number; tracking?: TrackingContext; eventTime?: number } = { trigger: "unknown" },
 ): Promise<void> {
   try {
     const { data: order } = await supabase
@@ -416,11 +425,12 @@ export async function sendServerPurchase(
     const ctx = opts.tracking || await loadTrackingContext(supabase, orderId);
     const lines = await loadLines(supabase, orderId);
     const eventId = purchaseEventId(o.order_number);
+    const eventTime = Math.min(Math.floor(Date.now() / 1000), Math.floor(opts.eventTime ?? Date.now() / 1000));
 
     const results = await Promise.all([
-      sendGa4(secrets, o, lines, ctx, value),
-      sendMeta(secrets, supabase, o, lines, ctx, value, eventId),
-      sendTikTok(secrets, supabase, o, lines, ctx, value, eventId),
+      sendGa4(secrets, o, lines, ctx, value, eventTime),
+      sendMeta(secrets, supabase, o, lines, ctx, value, eventId, eventTime),
+      sendTikTok(secrets, supabase, o, lines, ctx, value, eventId, eventTime),
     ]);
     const sent = results.filter((r) => r.ok).map((r) => r.platform);
     const failed = results.filter((r) => !r.ok && !r.skipped);
