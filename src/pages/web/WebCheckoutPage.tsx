@@ -20,6 +20,8 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { useLanguage } from "@/hooks/useLanguage";
 import logo from "@/assets/logo.webp";
 import { resizedImage } from "@/lib/image";
+import { Checkbox } from "@/components/ui/checkbox";
+import { isValidIsraeliId, normalizeIsraeliId } from "@/lib/israeli-id";
 
 type ShippingMethod = "delivery" | "pickup";
 type PaymentMethodType = "cash" | "credit";
@@ -37,6 +39,9 @@ const DEFAULT_PAYMENT_SETTINGS: PaymentSettings = {
 export default function WebCheckoutPage() {
   const { items, totalPrice, clearCart, shippingCost, updateQuantity } = useCartStore();
   const [emailError, setEmailError] = useState("");
+  // Order in a company's name (invoice issued to the company with its ח.פ).
+  const [isCompany, setIsCompany] = useState(false);
+  const [companyError, setCompanyError] = useState("");
   const [geoError, setGeoError] = useState("");
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
@@ -344,6 +349,24 @@ export default function WebCheckoutPage() {
       return;
     }
     setEmailError("");
+
+    const companyName = isCompany ? ((form.get("company_name") as string) || "").trim() : "";
+    const companyTaxId = isCompany ? normalizeIsraeliId(form.get("company_tax_id") as string) : "";
+    if (isCompany) {
+      if (!companyName) {
+        setCompanyError(t("أدخل اسم الشركة / العمل", "הזן את שם החברה / העסק"));
+        setLoading(false);
+        document.getElementById("company_name")?.focus();
+        return;
+      }
+      if (!isValidIsraeliId(companyTaxId)) {
+        setCompanyError(t("رقم ح.ف / المشتغل غير صحيح — 9 أرقام", "מספר ח.פ / עוסק מורשה לא תקין — 9 ספרות"));
+        setLoading(false);
+        document.getElementById("company_tax_id")?.focus();
+        return;
+      }
+    }
+    setCompanyError("");
     const isCash = selectedPayment === "cash";
 
     // Advanced matching: identify the shopper before the order events fire.
@@ -418,6 +441,8 @@ export default function WebCheckoutPage() {
             customer_name: customerName,
             customer_phone: customerPhone,
             customer_email: customerEmail || null,
+            company_name: companyName || null,
+            company_tax_id: companyName ? companyTaxId : null,
             shipping_method: shippingMethod,
             shipping_city: shippingMethod === "delivery" ? (form.get("city") as string) : null,
             shipping_address: shippingMethod === "delivery" ? (form.get("address") as string) : null,
@@ -935,6 +960,29 @@ export default function WebCheckoutPage() {
                         <Input id="email" name="email" type="text" inputMode="email" autoComplete="email" autoCapitalize="off" autoCorrect="off" spellCheck={false} className="pl-10 rounded-xl h-12 text-base" placeholder="email@example.com" dir="ltr" onBlur={handleIdentityBlur} onChange={() => emailError && setEmailError("")} />
                       </div>
                       {emailError && <p className="text-xs text-destructive">{emailError}</p>}
+                    </div>
+                    {/* Company order → invoice in the company's name */}
+                    <div className="space-y-3 rounded-xl border p-3">
+                      <label className="flex items-center gap-2 cursor-pointer select-none">
+                        <Checkbox
+                          checked={isCompany}
+                          onCheckedChange={(v) => { setIsCompany(v === true); setCompanyError(""); }}
+                        />
+                        <span className="text-sm font-medium">{t("طلب باسم شركة / مشتغل مرخّص (فاتورة باسم العمل)", "הזמנה על שם חברה / עוסק מורשה (חשבונית על שם העסק)")}</span>
+                      </label>
+                      {isCompany && (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          <div className="space-y-2">
+                            <Label htmlFor="company_name">{t("اسم الشركة / العمل *", "שם החברה / העסק *")}</Label>
+                            <Input id="company_name" name="company_name" required autoComplete="organization" className="rounded-xl h-12 text-base" onChange={() => companyError && setCompanyError("")} />
+                          </div>
+                          <div className="space-y-2">
+                            <Label htmlFor="company_tax_id">{t("ح.ف / رقم المشتغل المرخّص *", "ח.פ / מס׳ עוסק מורשה *")}</Label>
+                            <Input id="company_tax_id" name="company_tax_id" required inputMode="numeric" maxLength={11} dir="ltr" placeholder="51-123456-7" className="rounded-xl h-12 text-base text-left" onChange={() => companyError && setCompanyError("")} />
+                          </div>
+                          {companyError && <p className="text-xs text-destructive md:col-span-2">{companyError}</p>}
+                        </div>
+                      )}
                     </div>
                     {shippingMethod === "delivery" && (
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 md:gap-4">

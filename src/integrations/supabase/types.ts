@@ -1234,6 +1234,8 @@ export type Database = {
           assigned_warehouse_id: string | null
           cancelled_by: string | null
           cash_register_id: string | null
+          company_name: string | null
+          company_tax_id: string | null
           completed_by: string | null
           created_at: string
           created_by: string | null
@@ -1277,6 +1279,8 @@ export type Database = {
           assigned_warehouse_id?: string | null
           cancelled_by?: string | null
           cash_register_id?: string | null
+          company_name?: string | null
+          company_tax_id?: string | null
           completed_by?: string | null
           created_at?: string
           created_by?: string | null
@@ -1320,6 +1324,8 @@ export type Database = {
           assigned_warehouse_id?: string | null
           cancelled_by?: string | null
           cash_register_id?: string | null
+          company_name?: string | null
+          company_tax_id?: string | null
           completed_by?: string | null
           created_at?: string
           created_by?: string | null

@@ -18,6 +18,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { runInBackground, sanitizeTrackingContext, saveTrackingContext, sendServerPurchase } from "../_shared/server-conversions.ts";
+import { isValidIsraeliId, normalizeIsraeliId } from "../_shared/israeli-id.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -56,6 +57,9 @@ interface IncomingPayload {
   items: IncomingItem[];
   // Browser ids for server-side conversions (see _shared/server-conversions.ts).
   tracking?: Record<string, unknown> | null;
+  // Order in a company's name → the invoice is issued to the company.
+  company_name?: string | null;
+  company_tax_id?: string | null;
 }
 
 Deno.serve(async (req) => {
@@ -94,6 +98,15 @@ Deno.serve(async (req) => {
 
     if (payload.payment_method !== "cash" && payload.payment_method !== "credit") {
       return jsonResponse({ error: "طريقة دفع غير صالحة" }, 400);
+    }
+
+    // Company / licensed-dealer (עוסק מורשה) order: both fields or neither;
+    // ח.פ / ע.מ must be a valid 9-digit number (same check digit for both).
+    const companyName = String(payload.company_name || "").trim().slice(0, 200);
+    const companyTaxId = normalizeIsraeliId(payload.company_tax_id);
+    if (companyName || companyTaxId) {
+      if (!companyName) return jsonResponse({ error: "اسم الشركة / العمل مطلوب" }, 400);
+      if (!isValidIsraeliId(companyTaxId)) return jsonResponse({ error: "رقم ح.ف / المشتغل المرخّص غير صالح" }, 400);
     }
 
     // ── Identify which products are bundles ────────────────────────────
@@ -457,6 +470,8 @@ Deno.serve(async (req) => {
         discount_type: couponRow ? couponRow.type : null,
         discount_value: couponRow ? Number(couponRow.value) : 0,
         notes: payload.notes || null,
+        company_name: companyName || null,
+        company_tax_id: companyName ? companyTaxId : null,
         total: finalTotal,
         lang: payload.lang === "he" ? "he" : "ar",
       })

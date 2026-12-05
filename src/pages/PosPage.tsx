@@ -7,6 +7,8 @@ import { cn } from "@/lib/utils";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { isValidIsraeliId, normalizeIsraeliId } from "@/lib/israeli-id";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
@@ -60,6 +62,10 @@ const PosPage = () => {
   const [cartDrawerOpen, setCartDrawerOpen] = useState(false);
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
+  // Order in a company's name (invoice issued to the company with its ח.פ).
+  const [isCompany, setIsCompany] = useState(false);
+  const [companyName, setCompanyName] = useState("");
+  const [companyTaxId, setCompanyTaxId] = useState("");
   // Customer's language — picks the SMS template / order page language.
   const [customerLang, setCustomerLang] = useState<"ar" | "he">("ar");
   const [shippingCity, setShippingCity] = useState("");
@@ -332,6 +338,10 @@ const PosPage = () => {
   const handleCreateOrder = async () => {
     if (!customerName.trim()) { toast.error("שם לקוח הוא שדה חובה"); return; }
     if (!customerPhone.trim()) { toast.error("טלפון הוא שדה חובה"); return; }
+    if (isCompany) {
+      if (!companyName.trim()) { toast.error("שם החברה / העסק הוא שדה חובה"); return; }
+      if (!isValidIsraeliId(companyTaxId)) { toast.error("מספר ח.פ / עוסק מורשה לא תקין — 9 ספרות"); return; }
+    }
     if (!orderChannel) { toast.error("בחר מקור הזמנה"); return; }
     if (!splitMode && paymentMethod === "cash" && !cashRegisterId) { toast.error("בחר קופה לתשלום במזומן"); return; }
 
@@ -359,6 +369,8 @@ const PosPage = () => {
       const newOrder = await createOrder.mutateAsync({
         customer_name: customerName.trim(),
         customer_phone: customerPhone.trim(),
+        company_name: isCompany ? companyName.trim() : null,
+        company_tax_id: isCompany ? normalizeIsraeliId(companyTaxId) : null,
         lang: customerLang,
         shipping_city:
           shippingCity.trim() ||
@@ -438,6 +450,9 @@ const PosPage = () => {
       setShowCreateOrder(false);
       setCustomerName("");
       setCustomerPhone("");
+      setIsCompany(false);
+      setCompanyName("");
+      setCompanyTaxId("");
       setCustomerLang("ar");
       setShippingCity("");
       setShippingAddress("");
@@ -763,6 +778,34 @@ const PosPage = () => {
             <div>
               <Label>טלפון *</Label>
               <Input value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} type="tel" dir="ltr" className="text-left" />
+            </div>
+            <div className="rounded-md border p-3 space-y-3">
+              <label className="flex items-center gap-2 cursor-pointer select-none">
+                <Checkbox checked={isCompany} onCheckedChange={(v) => setIsCompany(v === true)} />
+                <span className="text-sm font-medium">הזמנה על שם חברה / עוסק מורשה (חשבונית על שם העסק)</span>
+              </label>
+              {isCompany && (
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <Label>שם החברה / העסק *</Label>
+                    <Input value={companyName} onChange={(e) => setCompanyName(e.target.value)} className="text-right" dir="rtl" />
+                  </div>
+                  <div>
+                    <Label>ח.פ / מס׳ עוסק מורשה *</Label>
+                    <Input
+                      value={companyTaxId}
+                      onChange={(e) => setCompanyTaxId(e.target.value)}
+                      inputMode="numeric"
+                      dir="ltr"
+                      className={`text-left ${companyTaxId && !isValidIsraeliId(companyTaxId) ? "border-destructive" : ""}`}
+                      placeholder="51-123456-7"
+                    />
+                    {companyTaxId && !isValidIsraeliId(companyTaxId) && (
+                      <p className="text-xs text-destructive mt-1">מספר לא תקין</p>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
             <div>
               <Label>שפת הלקוח (להודעות SMS)</Label>

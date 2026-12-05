@@ -71,6 +71,25 @@ serve(async (req) => {
       discount_amount,
     } = body;
 
+    // Company order → the document is issued to the company (name + ח.פ),
+    // whatever name the caller sent. The person's name goes in the comment.
+    let docCustomerName = customer_name;
+    let companyTaxId: string | null = null;
+    let personNote = "";
+    if (order_id) {
+      const { data: ord } = await supabase
+        .from("orders")
+        .select("company_name, company_tax_id, customer_name")
+        .eq("id", order_id)
+        .maybeSingle();
+      if (ord?.company_name && ord?.company_tax_id) {
+        docCustomerName = ord.company_name;
+        companyTaxId = ord.company_tax_id;
+        const person = ord.customer_name || customer_name;
+        if (person && person !== ord.company_name) personNote = `איש קשר: ${person}`;
+      }
+    }
+
     const typeNum = DOC_TYPE_MAP[doc_type];
     if (!typeNum) throw new Error(`Invalid doc_type: ${doc_type}`);
 
@@ -79,14 +98,16 @@ serve(async (req) => {
       api_key,
       developer_email,
       type: typeNum,
-      customer_name,
+      customer_name: docCustomerName,
       dont_send_email: dont_send_email ? 1 : 0,
     };
 
     if (customer_email) ezBody.customer_email = customer_email;
     if (customer_phone) ezBody.customer_phone = customer_phone;
     if (description) ezBody.description = description;
-    if (comment) ezBody.comment = comment;
+    if (companyTaxId) ezBody.customer_crn = companyTaxId; // ח.פ / ע.מ on the document
+    const fullComment = [comment, personNote].filter(Boolean).join(" · ");
+    if (fullComment) ezBody.comment = fullComment;
 
     // Items
     if (items && items.length > 0) {
@@ -191,7 +212,7 @@ serve(async (req) => {
         doc_number: ezData.doc_number?.toString(),
         doc_uuid: ezData.doc_uuid,
         doc_url: ezData.pdf_link || ezData.doc_url,
-        customer_name,
+        customer_name: docCustomerName,
         customer_email: customer_email || null,
         customer_phone: customer_phone || null,
         total,
@@ -218,7 +239,7 @@ serve(async (req) => {
       await supabase.from("documents").insert({
         order_id: order_id || null,
         doc_type: typeNum,
-        customer_name,
+        customer_name: docCustomerName,
         customer_email: customer_email || null,
         customer_phone: customer_phone || null,
         total,

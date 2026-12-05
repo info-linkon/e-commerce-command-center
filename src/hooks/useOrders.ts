@@ -133,6 +133,9 @@ export function useCreateOrder() {
       items: OrderItem[];
       payments?: { amount: number; payment_method: "cash" | "credit" | "bit"; cash_register_id?: string; reference?: string }[];
       digital_payment_amount?: number;
+      // Order in a company's name → invoice issued to the company (ח.פ).
+      company_name?: string | null;
+      company_tax_id?: string | null;
     }) => {
       const { items, source, cash_register_id, payment_method, delivery_method, created_by, discount_type, discount_value, discount_amount, created_at, skip_auto_payment, payments: splitPayments, digital_payment_amount, ...rest } = input;
       const orderPayload: any = { ...rest };

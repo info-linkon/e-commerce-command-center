@@ -6,6 +6,7 @@ import { useOrderPayments } from "@/hooks/usePayments";
 import DeliveryAssignment from "@/components/orders/DeliveryAssignment";
 import { computePaidAmount } from "@/lib/order-payments";
 import PrintLabelButton from "@/components/orders/PrintLabelButton";
+import { isValidIsraeliId, normalizeIsraeliId } from "@/lib/israeli-id";
 import PaymentSection from "@/components/orders/PaymentSection";
 import { OrderOriginInfo } from "@/components/orders/OrderOriginInfo";
 import { useOrderDelivery, printPickupLabel, printOrderLabel } from "@/hooks/useDeliveries";
@@ -147,7 +148,7 @@ const OrderDetail = () => {
   const [smsOpen, setSmsOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState(false);
   const [savingCustomer, setSavingCustomer] = useState(false);
-  const [custForm, setCustForm] = useState({ customer_name: "", customer_phone: "", customer_email: "", shipping_city: "", shipping_address: "", notes: "" });
+  const [custForm, setCustForm] = useState({ customer_name: "", customer_phone: "", customer_email: "", shipping_city: "", shipping_address: "", notes: "", company_name: "", company_tax_id: "" });
   const [editingTotals, setEditingTotals] = useState(false);
   const [shippingInput, setShippingInput] = useState("");
   const [totalInput, setTotalInput] = useState("");
@@ -519,7 +520,7 @@ const OrderDetail = () => {
             {!editingCustomer && (
               <Button variant="ghost" size="sm" className="gap-1" onClick={() => {
                 const o: any = order;
-                setCustForm({ customer_name: o.customer_name || "", customer_phone: o.customer_phone || "", customer_email: o.customer_email || "", shipping_city: o.shipping_city || "", shipping_address: o.shipping_address || "", notes: o.notes || "" });
+                setCustForm({ customer_name: o.customer_name || "", customer_phone: o.customer_phone || "", customer_email: o.customer_email || "", shipping_city: o.shipping_city || "", shipping_address: o.shipping_address || "", notes: o.notes || "", company_name: o.company_name || "", company_tax_id: o.company_tax_id || "" });
                 setEditingCustomer(true);
               }}>
                 <Edit3 className="h-4 w-4" />עריכה
@@ -536,6 +537,8 @@ const OrderDetail = () => {
                   ["shipping_city", "עיר", "rtl"],
                   ["shipping_address", "כתובת", "rtl"],
                   ["notes", "הערות", "rtl"],
+                  ["company_name", "שם חברה / עוסק מורשה (לחשבונית)", "rtl"],
+                  ["company_tax_id", "ח.פ / מס׳ עוסק מורשה", "ltr"],
                 ] as const).map(([k, label, dir]) => (
                   <div key={k} className="space-y-1">
                     <span className="text-muted-foreground text-xs">{label}</span>
@@ -544,10 +547,17 @@ const OrderDetail = () => {
                 ))}
                 <div className="flex gap-2 pt-1">
                   <Button size="sm" disabled={savingCustomer || !custForm.customer_name.trim()} onClick={async () => {
+                    // Company: both fields or neither, with a valid ח.פ.
+                    const cName = custForm.company_name.trim();
+                    const cId = normalizeIsraeliId(custForm.company_tax_id);
+                    if ((cName || cId) && !cName) { toast.error("הזן שם חברה / עסק, או מחק את המספר"); return; }
+                    if (cName && !isValidIsraeliId(cId)) { toast.error("מספר ח.פ / עוסק מורשה לא תקין — 9 ספרות"); return; }
                     setSavingCustomer(true);
                     const payload: any = {};
                     for (const [k, v] of Object.entries(custForm)) payload[k] = v.trim() || null;
                     payload.customer_name = custForm.customer_name.trim();
+                    payload.company_name = cName || null;
+                    payload.company_tax_id = cName ? cId : null;
                     const { error } = await supabase.from("orders").update(payload).eq("id", order.id);
                     setSavingCustomer(false);
                     if (error) { toast.error("שגיאה בשמירת פרטי הלקוח"); return; }
@@ -560,6 +570,14 @@ const OrderDetail = () => {
               </div>
             ) : (<>
             <div><span className="text-muted-foreground">שם:</span> {order.customer_name || "—"}</div>
+            {(order as any).company_name && (
+              <div className="rounded-md bg-muted/50 px-2 py-1">
+                <span className="text-muted-foreground">חשבונית על שם:</span>{" "}
+                <span className="font-medium">{(order as any).company_name}</span>
+                <span className="text-muted-foreground"> · ח.פ/ע.מ </span>
+                <span dir="ltr" className="font-mono">{(order as any).company_tax_id}</span>
+              </div>
+            )}
             <div><span className="text-muted-foreground">טלפון:</span> {order.customer_phone || "—"}</div>
             <div><span className="text-muted-foreground">אימייל:</span> {order.customer_email || "—"}</div>
             <Button
