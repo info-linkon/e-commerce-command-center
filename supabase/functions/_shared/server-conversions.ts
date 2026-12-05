@@ -6,7 +6,7 @@
 // every paid/placed order, so they report it too:
 //   - cash orders  → from web-create-order, right after the order is created
 //   - credit orders → from the conversions-sweep edge function (pg_cron, every
-//                     10 min) once the order is paid on HYP — the HYP payment
+//                     30 min) once the order is paid on HYP — the HYP payment
 //                     flow itself is intentionally left untouched
 // The browser sends the same purchase with the same ids, and each platform
 // dedupes the pair: GA4 by transaction_id, Meta by event_id (eventID),

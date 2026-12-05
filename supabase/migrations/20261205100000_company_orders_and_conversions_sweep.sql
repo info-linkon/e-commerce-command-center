@@ -21,7 +21,7 @@ END $$;
 -- 2) Server-side purchase events for card (HYP) orders.
 --    The HYP payment flow is intentionally left untouched, so paid card orders
 --    were never reported to TikTok / Meta / GA4 from the server. A sweep
---    (edge function conversions-sweep, every 10 min) reports paid website card
+--    (edge function conversions-sweep, every 30 min at :05/:35) reports paid website card
 --    orders that have no server_conversion yet. Same event ids as the browser
 --    pixel, so the platforms dedupe.
 DO $$
@@ -48,7 +48,7 @@ GRANT EXECUTE ON FUNCTION public.verify_conversions_cron_token(text) TO service_
 SELECT cron.unschedule(jobid) FROM cron.job WHERE jobname = 'conversions-sweep';
 SELECT cron.schedule(
   'conversions-sweep',
-  '*/10 * * * *',
+  '5,35 * * * *',
   $cron$
   SELECT net.http_post(
     url := 'https://gboskpvfvwrsiqwzpctk.supabase.co/functions/v1/conversions-sweep',

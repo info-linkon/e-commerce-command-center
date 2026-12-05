@@ -4,7 +4,7 @@
 // HYP, and the HYP payment flow is deliberately left untouched, so they were
 // only reported by the browser pixel on the confirmation page — lost when the
 // customer closes the tab, uses an ad blocker, or the TikTok / Instagram in-app
-// browser doesn't return. This sweep (pg_cron, every 10 min) finds paid card
+// browser doesn't return. This sweep (pg_cron, every 30 min) finds paid card
 // orders from the last 7 days with no `server_conversion` yet and sends them via
 // the shared sendServerPurchase (same event ids as the browser pixel → the
 // platforms dedupe; once per order).
