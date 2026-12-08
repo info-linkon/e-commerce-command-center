@@ -17,6 +17,7 @@ import { BundleVariationsManager } from "@/components/inventory/BundleVariations
 import { RelatedProductsManager } from "@/components/inventory/RelatedProductsManager";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { productImagePath } from "@/lib/image-names";
 import { normalizeSlug } from "@/lib/slug";
 import { toast } from "sonner";
 
@@ -185,8 +186,8 @@ const BundleForm = () => {
     if (!file) return;
     setUploading(true);
     try {
-      const ext = file.name.split(".").pop();
-      const path = `${crypto.randomUUID()}.${ext}`;
+      // Descriptive file name from the product slug/name (SEO), not a random UUID.
+      const path = productImagePath({ slug: form.slug, name: form.name, fileName: file.name });
       const { error } = await supabase.storage.from("product-images").upload(path, file);
       if (error) throw error;
       const { data: { publicUrl } } = supabase.storage.from("product-images").getPublicUrl(path);
@@ -205,9 +206,8 @@ const BundleForm = () => {
     setUploadingGallery(true);
     try {
       const newImages: { src: string }[] = [];
-      for (const file of Array.from(files)) {
-        const ext = file.name.split(".").pop();
-        const path = `${crypto.randomUUID()}.${ext}`;
+      for (const [i, file] of Array.from(files).entries()) {
+        const path = productImagePath({ slug: form.slug, name: form.name, fileName: file.name, index: galleryImages.length + i + 2 });
         const { error } = await supabase.storage.from("product-images").upload(path, file);
         if (error) throw error;
         const { data: { publicUrl } } = supabase.storage.from("product-images").getPublicUrl(path);
@@ -417,7 +417,7 @@ const BundleForm = () => {
                 <div>
                   <Label className="text-sm">כותרת ותיאור לגוגל (SEO)</Label>
                   <p className="text-xs text-muted-foreground">
-                    אם נשאר ריק — הכותרת תהיה אוטומטית: "אתר אלוג'הא - {form.name || "שם המארז"}" והתיאור יילקח מהתיאור הקצר.
+                    אם נשאר ריק — הכותרת תהיה אוטומטית: "{form.name || "שם המארז"} | אלוג'הא" והתיאור יילקח מהתיאור הקצר.
                   </p>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -584,7 +584,7 @@ const BundleForm = () => {
             <Card>
               <CardContent className="pt-4">
                 <Label className="text-sm font-semibold mb-3 block">וריאציות מארז</Label>
-                <BundleVariationsManager bundleId={bundle.id} />
+                <BundleVariationsManager bundleId={bundle.id} productSlug={form.slug} productName={form.name} />
               </CardContent>
             </Card>
           )}
