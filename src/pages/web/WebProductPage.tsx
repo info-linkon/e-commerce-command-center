@@ -447,7 +447,7 @@ export default function WebProductPage() {
                     (mainImage || allImages[0]) === img ? "border-primary ring-2 ring-primary/20" : "border-border hover:border-primary/50"
                   }`}
                 >
-                  <img src={resizedImage(img, 160)} alt="" loading="lazy" className="w-full h-full object-contain" />
+                  <img src={resizedImage(img, 160)} alt={`${displayName} ${i + 1}`} loading="lazy" className="w-full h-full object-contain" />
                 </button>
               ))}
             </div>

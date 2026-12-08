@@ -34,9 +34,11 @@ export function Seo({ title, description, path, image, type = "website", noindex
   const heUrl = `${SITE}/he${basePath}`;
   const canonical = lang === "he" ? heUrl : arUrl;
 
-  const brand = lang === "he" ? "אתר אלוג'הא" : "الوجهة";
-  const fullTitle =
-    title.includes(brand) || title.includes("ELWEJHA") ? title : `${brand} - ${title}`;
+  // Page name FIRST, brand last: search results and browser tabs cut long
+  // titles from the end, so the product / category name must lead.
+  const brand = lang === "he" ? "אלוג'הא" : "الوجهة";
+  const hasBrand = [brand, "אתר אלוג'הא", "الوجهة", "ELWEJHA", "Elwejha"].some((b) => title.includes(b));
+  const fullTitle = hasBrand ? title : `${title} | ${brand}`;
   const desc = clean(description);
   const blocks = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
 

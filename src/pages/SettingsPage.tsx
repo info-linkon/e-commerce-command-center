@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
 import ImageWebpConverter from "@/components/admin/ImageWebpConverter";
+import ImageRenamer from "@/components/admin/ImageRenamer";
 import WpImageMigrator from "@/components/admin/WpImageMigrator";
 const settingsSections = [
   {
@@ -177,6 +178,7 @@ const SettingsPage = () => {
 
       {/* כלי המרת תמונות */}
       <ImageWebpConverter />
+      <ImageRenamer />
     </div>
   );
 };

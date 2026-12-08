@@ -136,7 +136,7 @@ export function CategoryDialog({ open, onOpenChange, category, onSave, loading }
             <div>
               <Label className="text-base">כותרת ותיאור לגוגל (SEO)</Label>
               <p className="text-xs text-muted-foreground">
-                אם נשאר ריק — הכותרת תהיה אוטומטית: "אתר אלוג'הא - {nameHe || name || "שם הקטגוריה"}".
+                אם נשאר ריק — הכותרת תהיה אוטומטית: "{nameHe || name || "שם הקטגוריה"} | אלוג'הא".
               </p>
             </div>
             <div className="space-y-2">

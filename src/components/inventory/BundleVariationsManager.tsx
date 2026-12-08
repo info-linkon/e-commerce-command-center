@@ -16,10 +16,14 @@ import {
 import { useProducts, useProductVariations } from "@/hooks/useProducts";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { productImagePath } from "@/lib/image-names";
 import { toast } from "sonner";
 
 interface BundleVariationsManagerProps {
   bundleId: string;
+  /** For descriptive image file names. */
+  productSlug?: string | null;
+  productName?: string | null;
 }
 
 interface VariationItem {
@@ -28,7 +32,7 @@ interface VariationItem {
   label: string;
 }
 
-export function BundleVariationsManager({ bundleId }: BundleVariationsManagerProps) {
+export function BundleVariationsManager({ bundleId, productSlug, productName }: BundleVariationsManagerProps) {
   const { data: bundleVariations, isLoading } = useBundleVariations(bundleId);
   const createVariation = useCreateBundleVariation();
   const updateVariation = useUpdateBundleVariation();
@@ -151,8 +155,7 @@ export function BundleVariationsManager({ bundleId }: BundleVariationsManagerPro
     if (!file) return;
     setUploading(true);
     try {
-      const ext = file.name.split(".").pop();
-      const path = `${crypto.randomUUID()}.${ext}`;
+      const path = productImagePath({ slug: productSlug, name: productName, fileName: file.name, suffix: name });
       const { error } = await supabase.storage.from("product-images").upload(path, file);
       if (error) throw error;
       const { data: { publicUrl } } = supabase.storage.from("product-images").getPublicUrl(path);

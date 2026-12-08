@@ -18,6 +18,7 @@ import { VariationsManager } from "@/components/inventory/VariationsManager";
 import { RelatedProductsManager } from "@/components/inventory/RelatedProductsManager";
 import { syncProductToWoo } from "@/lib/wooProductSync";
 import { supabase } from "@/integrations/supabase/client";
+import { productImagePath } from "@/lib/image-names";
 import { toast } from "sonner";
 
 const ProductForm = () => {
@@ -104,8 +105,8 @@ const ProductForm = () => {
     if (!file) return;
     setUploading(true);
     try {
-      const ext = file.name.split(".").pop();
-      const path = `${crypto.randomUUID()}.${ext}`;
+      // Descriptive file name from the product slug/name (SEO), not a random UUID.
+      const path = productImagePath({ slug: form.slug, name: form.name, fileName: file.name });
       const { error } = await supabase.storage.from("product-images").upload(path, file);
       if (error) throw error;
       const { data: { publicUrl } } = supabase.storage.from("product-images").getPublicUrl(path);
@@ -124,9 +125,8 @@ const ProductForm = () => {
     setUploadingGallery(true);
     try {
       const newImages: { src: string }[] = [];
-      for (const file of Array.from(files)) {
-        const ext = file.name.split(".").pop();
-        const path = `${crypto.randomUUID()}.${ext}`;
+      for (const [i, file] of Array.from(files).entries()) {
+        const path = productImagePath({ slug: form.slug, name: form.name, fileName: file.name, index: galleryImages.length + i + 2 });
         const { error } = await supabase.storage.from("product-images").upload(path, file);
         if (error) throw error;
         const { data: { publicUrl } } = supabase.storage.from("product-images").getPublicUrl(path);
@@ -322,7 +322,7 @@ const ProductForm = () => {
                 <div>
                   <Label className="text-base">כותרת ותיאור לגוגל (SEO)</Label>
                   <p className="text-xs text-muted-foreground">
-                    אם נשאר ריק — הכותרת תהיה אוטומטית: "אתר אלוג'הא - {form.name || "שם המוצר"}" והתיאור יילקח מהתיאור הקצר.
+                    אם נשאר ריק — הכותרת תהיה אוטומטית: "{form.name || "שם המוצר"} | אלוג'הא" והתיאור יילקח מהתיאור הקצר.
                   </p>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -374,7 +374,7 @@ const ProductForm = () => {
           {isEditing && id && form.product_type === "variable" && (
             <Card>
               <CardContent className="pt-6">
-                <VariationsManager productId={id!} />
+                <VariationsManager productId={id!} productSlug={form.slug} productName={form.name} />
               </CardContent>
             </Card>
           )}

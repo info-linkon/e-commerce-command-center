@@ -8,15 +8,19 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { useProductVariations, useCreateVariation, useUpdateVariation, useDeleteVariation } from "@/hooks/useProducts";
 import { Tables } from "@/integrations/supabase/types";
 import { supabase } from "@/integrations/supabase/client";
+import { productImagePath } from "@/lib/image-names";
 import { toast } from "sonner";
 
 type Variation = Tables<"product_variations">;
 
 interface VariationsManagerProps {
   productId: string;
+  /** For descriptive image file names. */
+  productSlug?: string | null;
+  productName?: string | null;
 }
 
-export function VariationsManager({ productId }: VariationsManagerProps) {
+export function VariationsManager({ productId, productSlug, productName }: VariationsManagerProps) {
   const { data: variations, isLoading } = useProductVariations(productId);
   const createVariation = useCreateVariation();
   const updateVariation = useUpdateVariation();
@@ -43,8 +47,7 @@ export function VariationsManager({ productId }: VariationsManagerProps) {
     if (!file) return;
     setUploading(true);
     try {
-      const ext = file.name.split(".").pop();
-      const path = `${crypto.randomUUID()}.${ext}`;
+      const path = productImagePath({ slug: productSlug, name: productName, fileName: file.name, suffix: form.name });
       const { error } = await supabase.storage.from("product-images").upload(path, file);
       if (error) throw error;
       const { data: { publicUrl } } = supabase.storage.from("product-images").getPublicUrl(path);
