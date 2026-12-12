@@ -8,6 +8,8 @@ import { computePaidAmount } from "@/lib/order-payments";
 import PrintLabelButton from "@/components/orders/PrintLabelButton";
 import { isValidIsraeliId, normalizeIsraeliId } from "@/lib/israeli-id";
 import PaymentSection from "@/components/orders/PaymentSection";
+import ChangeFulfillmentDialog from "@/components/orders/ChangeFulfillmentDialog";
+import { isPickupOrder } from "@/lib/order-fulfillment";
 import { OrderOriginInfo } from "@/components/orders/OrderOriginInfo";
 import { useOrderDelivery, printPickupLabel, printOrderLabel } from "@/hooks/useDeliveries";
 import { useUserNames } from "@/hooks/useUserNames";
@@ -176,12 +178,7 @@ const OrderDetail = () => {
 
   // Self-pickup detection: web checkout marks shipping_city / notes; treat
   // any order with no shipping address and no shipping cost as pickup too.
-  const shippingAddrAny = (order as any).shipping_address as string | null | undefined;
-  const shippingCityAny = (order as any).shipping_city as string | null | undefined;
-  const isPickup =
-    shippingCityAny === "איסוף עצמי" ||
-    (order.notes || "").startsWith("🏪 איסוף עצמי") ||
-    (Number((order as any).shipping_cost || 0) === 0 && !shippingAddrAny && !shippingCityAny);
+  const isPickup = isPickupOrder(order as any);
 
   // Default to the main warehouse (set by warehouse consolidation), or the
   // only active warehouse, so every sale deducts from the same stock.
@@ -444,6 +441,9 @@ const OrderDetail = () => {
           <Badge variant="outline" className="border-primary/40 bg-primary/10 text-primary">
             🏪 איסוף עצמי
           </Badge>
+        )}
+        {!isCancelled && !isCompleted && (
+          <ChangeFulfillmentDialog order={order as any} isPickup={isPickup} />
         )}
         {order.picking_status && isAssigned && !isCancelled && (
           <Badge variant="outline">{pickingLabels[order.picking_status] || order.picking_status}</Badge>
