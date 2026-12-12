@@ -5,6 +5,8 @@ import { logInventoryChange } from "@/hooks/useInventoryLog";
 import { syncMultipleStockToWoo } from "@/lib/wooStockSync";
 import { expandToInventoryRows } from "@/lib/order-inventory";
 import { buildPickingRows } from "@/lib/order-picking";
+import { buildFulfillmentUpdate, type FulfillmentTarget } from "@/lib/order-fulfillment";
+import { reconcileOverpayment } from "@/lib/order-payment-reconcile";
 
 async function syncOrderStatusToWoo(orderId: string) {
   try {
@@ -788,5 +790,62 @@ export function usePurgeOrder() {
     },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["orders"] }); toast.success("ההזמנה נמחקה לצמיתות"); },
     onError: (e: any) => toast.error(e?.message || "שגיאה במחיקה"),
+  });
+}
+
+/**
+ * Switch an order between self-pickup and delivery. Updates city/address/notes
+ * and moves the total by the change in shipping cost (refunding an overpaid
+ * cash register like the totals editor does). Switching to pickup removes a
+ * courier assignment that hasn't left yet; a shipment already on its way,
+ * delivered, or sent to Olivery blocks the switch.
+ */
+export function useChangeFulfillment() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ orderId, target }: { orderId: string; target: FulfillmentTarget }) => {
+      const { data: order, error } = await supabase
+        .from("orders")
+        .select("id, status, total, shipping_cost, shipping_city, shipping_address, notes")
+        .eq("id", orderId)
+        .single();
+      if (error) throw error;
+      if (order.status === "cancelled" || order.status === "completed") {
+        throw new Error("לא ניתן לשנות שיטת קבלה בהזמנה סגורה או מבוטלת");
+      }
+
+      const update = buildFulfillmentUpdate(order as any, target);
+
+      if (target.mode === "pickup") {
+        const { data: delivery } = await supabase
+          .from("deliveries")
+          .select("id, status, external_id")
+          .eq("order_id", orderId)
+          .maybeSingle();
+        if (delivery) {
+          if (delivery.external_id) throw new Error("ההזמנה כבר נשלחה ל-Olivery — יש לבטל את המשלוח שם קודם");
+          if (delivery.status !== "pending") throw new Error("המשלוח כבר יצא לדרך — לא ניתן להעביר לאיסוף עצמי");
+          const { error: delErr } = await supabase.from("deliveries").delete().eq("id", delivery.id);
+          if (delErr) throw delErr;
+        }
+      }
+
+      const { error: updErr } = await supabase.from("orders").update(update as any).eq("id", orderId);
+      if (updErr) throw updErr;
+      const refunded = await reconcileOverpayment(orderId, update.total);
+      return { refunded, total: update.total };
+    },
+    onSuccess: ({ refunded }, { orderId, target }) => {
+      qc.invalidateQueries({ queryKey: ["orders"] });
+      qc.invalidateQueries({ queryKey: ["deliveries"] });
+      qc.invalidateQueries({ queryKey: ["deliveries", "order", orderId] });
+      if (refunded > 0) {
+        qc.invalidateQueries({ queryKey: ["payments", orderId] });
+        qc.invalidateQueries({ queryKey: ["cash_registers"] });
+      }
+      const label = target.mode === "pickup" ? "איסוף עצמי" : "משלוח";
+      toast.success(refunded > 0 ? `ההזמנה עודכנה ל${label} — הוחזרו ₪${refunded.toFixed(2)} לקופה` : `ההזמנה עודכנה ל${label}`);
+    },
+    onError: (e: any) => toast.error(e?.message || "שגיאה בשינוי שיטת הקבלה"),
   });
 }
