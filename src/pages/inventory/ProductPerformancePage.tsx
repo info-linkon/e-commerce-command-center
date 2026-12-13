@@ -13,6 +13,7 @@ import { Calendar } from "@/components/ui/calendar";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, LineChart, Line } from "recharts";
 import { cn } from "@/lib/utils";
+import { addDef, componentsForLine, type BundleComponentMaps, type ComponentDef } from "@/lib/bundle-component-sales";
 
 const VAT_RATE = 0.18;
 
@@ -76,44 +77,91 @@ const ProductPerformancePage = () => {
       const { data, error } = await q;
       if (error) throw error;
 
-      // Also count sales where this product appears as a component inside bundles.
-      // We first find all bundle_variation_items whose variation belongs to this product,
-      // then load order_items whose bundle_variation_id matches — multiplying quantities
-      // by the per-bundle component quantity.
+      // Also count sales where this product is a component of a bundle — both
+      // simple bundles (line on the bundle product's variation, components in
+      // bundle_items) and variable bundles (line carries bundle_variation_id,
+      // components in bundle_variation_items).
       const productCostFallback = Number((product as any)?.cost_price || 0);
-      // Load product variations to identify component memberships
       const { data: myVars } = await supabase
         .from("product_variations")
         .select("id")
         .eq("product_id", id!);
       const myVarIds = (myVars || []).map((v: any) => v.id);
-      let bundleLines: any[] = [];
-      const bundleQtyByBv = new Map<string, { compQty: number; varId: string; varCost: number; varName: string }>();
+      const maps: BundleComponentMaps = { simpleByBundleVariation: new Map(), variableByBundleVariation: new Map() };
+      const bundleNameByVariation = new Map<string, string>(); // bundle product variation id → bundle name
+      const bundleNameByBv = new Map<string, string>(); // bundle_variation_id → bundle name
+      const bundleLines: any[] = [];
+      const toDef = (row: any): ComponentDef => ({
+        varId: row.product_variations?.id || row.variation_id,
+        varName: row.product_variations?.name || "ברירת מחדל",
+        varCost: Number(row.product_variations?.cost_price || 0),
+        compQty: Number(row.quantity || 0),
+      });
+
       if (myVarIds.length > 0) {
-        const { data: bvis } = await supabase
-          .from("bundle_variation_items")
-          .select("bundle_variation_id, variation_id, quantity, product_variations!inner(id, name, cost_price, product_id)")
-          .in("variation_id", myVarIds);
-        for (const bvi of bvis || []) {
-          const pv = (bvi as any).product_variations;
-          bundleQtyByBv.set((bvi as any).bundle_variation_id, {
-            compQty: Number((bvi as any).quantity || 0),
-            varId: pv?.id,
-            varCost: Number(pv?.cost_price || 0),
-            varName: pv?.name || "ברירת מחדל",
-          });
+        const [{ data: bvis }, { data: bis }] = await Promise.all([
+          supabase
+            .from("bundle_variation_items")
+            .select("bundle_variation_id, variation_id, quantity, product_variations!inner(id, name, cost_price)")
+            .in("variation_id", myVarIds),
+          supabase
+            .from("bundle_items")
+            .select("bundle_id, variation_id, quantity, product_variations!inner(id, name, cost_price)")
+            .in("variation_id", myVarIds),
+        ]);
+        for (const r of bvis || []) addDef(maps.variableByBundleVariation, (r as any).bundle_variation_id, toDef(r));
+
+        const bvIds = [...maps.variableByBundleVariation.keys()];
+        const { data: bvRows } = bvIds.length
+          ? await supabase.from("bundle_variations").select("id, bundle_id").in("id", bvIds)
+          : { data: [] as any[] };
+        const simpleBundleIds = [...new Set((bis || []).map((r: any) => r.bundle_id as string))];
+        const bundleIds = [...new Set([...simpleBundleIds, ...(bvRows || []).map((r: any) => r.bundle_id as string)])];
+        const { data: bundleRows } = bundleIds.length
+          ? await supabase.from("bundles").select("id, product_id").in("id", bundleIds)
+          : { data: [] as any[] };
+        const productIdByBundle = new Map((bundleRows || []).map((b: any) => [b.id as string, b.product_id as string]));
+        const bundleProductIds = [...new Set(productIdByBundle.values())];
+        const [{ data: bundleProducts }, { data: bundleVars }] = await Promise.all([
+          bundleProductIds.length
+            ? supabase.from("products").select("id, name, name_ar").in("id", bundleProductIds)
+            : Promise.resolve({ data: [] as any[] }),
+          simpleBundleIds.length
+            ? supabase.from("product_variations").select("id, product_id").in("product_id", simpleBundleIds.map((b) => productIdByBundle.get(b)).filter(Boolean) as string[])
+            : Promise.resolve({ data: [] as any[] }),
+        ]);
+        const productName = new Map((bundleProducts || []).map((p: any) => [p.id as string, (p.name_ar || p.name || "מארז") as string]));
+        const nameOfBundle = (bundleId: string) => productName.get(productIdByBundle.get(bundleId) || "") || "מארז";
+        for (const r of bvRows || []) bundleNameByBv.set((r as any).id, nameOfBundle((r as any).bundle_id));
+
+        // Simple bundles: every variation of the bundle product carries the bundle's components.
+        const bundleIdByProduct = new Map([...productIdByBundle.entries()].map(([b, p]) => [p, b]));
+        const defsByBundle = new Map<string, ComponentDef[]>();
+        for (const r of bis || []) addDef(defsByBundle, (r as any).bundle_id, toDef(r));
+        for (const v of bundleVars || []) {
+          const bundleId = bundleIdByProduct.get((v as any).product_id);
+          if (!bundleId || !simpleBundleIds.includes(bundleId)) continue;
+          for (const def of defsByBundle.get(bundleId) || []) addDef(maps.simpleByBundleVariation, (v as any).id, def);
+          bundleNameByVariation.set((v as any).id, nameOfBundle(bundleId));
         }
-        const bvIds = [...bundleQtyByBv.keys()];
-        if (bvIds.length > 0) {
-          let bq = supabase
-            .from("order_items")
-            .select("quantity, total_price, bundle_variation_id, orders!inner(id, order_number, status, created_at, customer_name, includes_vat)")
-            .in("bundle_variation_id", bvIds)
-            .gte("orders.created_at", startDate)
-            .eq("orders.status", "completed");
-          if (endDate) bq = bq.lte("orders.created_at", endDate);
-          const { data: br } = await bq;
-          bundleLines = br || [];
+
+        const lineSelect = "id, quantity, total_price, variation_id, bundle_variation_id, orders!inner(id, order_number, status, created_at, customer_name, includes_vat)";
+        const withDates = (q: any) => {
+          q = q.gte("orders.created_at", startDate).eq("orders.status", "completed");
+          return endDate ? q.lte("orders.created_at", endDate) : q;
+        };
+        const simpleVarIds = [...maps.simpleByBundleVariation.keys()];
+        const [variableRes, simpleRes] = await Promise.all([
+          bvIds.length ? withDates(supabase.from("order_items").select(lineSelect).in("bundle_variation_id", bvIds)) : Promise.resolve({ data: [] }),
+          simpleVarIds.length ? withDates(supabase.from("order_items").select(lineSelect).in("variation_id", simpleVarIds)) : Promise.resolve({ data: [] }),
+        ]);
+        if ((variableRes as any).error) throw (variableRes as any).error;
+        if ((simpleRes as any).error) throw (simpleRes as any).error;
+        const seen = new Set<string>();
+        for (const l of [...((variableRes as any).data || []), ...((simpleRes as any).data || [])]) {
+          if (seen.has(l.id)) continue;
+          seen.add(l.id);
+          bundleLines.push(l);
         }
       }
 
@@ -124,7 +172,7 @@ const ProductPerformancePage = () => {
       const orderIds = new Set<string>();
       const byVariation: Record<string, { name: string; quantity: number; bundleQuantity: number; revenue: number; cost: number }> = {};
       const byMonth: Record<string, { month: string; quantity: number; revenue: number; profit: number }> = {};
-      const orders: { id: string; order_number: number; created_at: string; customer_name: string | null; quantity: number; revenue: number }[] = [];
+      const orders: { id: string; order_number: number; created_at: string; customer_name: string | null; quantity: number; revenue: number; bundleName?: string }[] = [];
 
       for (const it of data || []) {
         const v = (it as any).product_variations;
@@ -161,37 +209,39 @@ const ProductPerformancePage = () => {
         });
       }
 
-      // Merge in bundle-line contributions. The product's component qty per order
-      // = order_item.quantity * component quantity inside the bundle variation.
-      // Revenue is intentionally set to 0 here — the bundle's revenue is booked
-      // against the parent bundle product; we only count units and cost so the
-      // component's true throughput is visible.
+      // Bundle lines: count units and cost only. The bundle's revenue is booked
+      // against the bundle product, so it isn't added here.
       let bundleUnits = 0;
       let bundleCost = 0;
       for (const bl of bundleLines) {
-        const bvId = (bl as any).bundle_variation_id as string;
-        const info = bundleQtyByBv.get(bvId);
-        if (!info) continue;
+        const comps = componentsForLine(bl, maps);
+        if (comps.length === 0) continue;
         const o = (bl as any).orders;
-        const rawQty = Number((bl as any).quantity || 0);
-        const compUnits = rawQty * info.compQty;
-        const perUnitCost = info.varCost > 0 ? info.varCost : productCostFallback;
-        const lineCost = perUnitCost * compUnits;
+        let lineUnits = 0;
+        for (const { def, units } of comps) {
+          const perUnitCost = def.varCost > 0 ? def.varCost : productCostFallback;
+          const lineCost = perUnitCost * units;
+          lineUnits += units;
+          bundleUnits += units;
+          bundleCost += lineCost;
 
-        bundleUnits += compUnits;
-        bundleCost += lineCost;
+          const vKey = def.varId || "default";
+          if (!byVariation[vKey]) byVariation[vKey] = { name: def.varName, quantity: 0, bundleQuantity: 0, revenue: 0, cost: 0 };
+          byVariation[vKey].bundleQuantity += units;
+          byVariation[vKey].cost += lineCost;
+
+          const d = new Date(o.created_at);
+          const mKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+          if (!byMonth[mKey]) byMonth[mKey] = { month: mKey, quantity: 0, revenue: 0, profit: 0 };
+          byMonth[mKey].quantity += units;
+          byMonth[mKey].profit -= lineCost;
+        }
         orderIds.add(o.id);
-
-        const vKey = info.varId || "default";
-        if (!byVariation[vKey]) byVariation[vKey] = { name: info.varName, quantity: 0, bundleQuantity: 0, revenue: 0, cost: 0 };
-        byVariation[vKey].bundleQuantity += compUnits;
-        byVariation[vKey].cost += lineCost;
-
-        const d = new Date(o.created_at);
-        const mKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-        if (!byMonth[mKey]) byMonth[mKey] = { month: mKey, quantity: 0, revenue: 0, profit: 0 };
-        byMonth[mKey].quantity += compUnits;
-        byMonth[mKey].profit -= lineCost;
+        orders.push({
+          id: o.id, order_number: o.order_number, created_at: o.created_at,
+          customer_name: o.customer_name, quantity: lineUnits, revenue: 0,
+          bundleName: (bl.bundle_variation_id && bundleNameByBv.get(bl.bundle_variation_id)) || bundleNameByVariation.get(bl.variation_id) || "מארז",
+        });
       }
       quantity += bundleUnits;
       cost += bundleCost;
@@ -219,7 +269,7 @@ const ProductPerformancePage = () => {
     const headers = ["מס׳ הזמנה", "תאריך", "לקוח", "כמות", "סכום"];
     const rows = perf.orders.map((o) => [
       o.order_number, new Date(o.created_at).toLocaleDateString("he-IL"),
-      o.customer_name || "", o.quantity, o.revenue.toFixed(2),
+      o.customer_name || "", o.quantity, o.bundleName ? `במארז: ${o.bundleName}` : o.revenue.toFixed(2),
     ]);
     const csv = [headers, ...rows].map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
     const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
@@ -424,7 +474,13 @@ const ProductPerformancePage = () => {
                       <TableCell className="text-xs">{new Date(o.created_at).toLocaleDateString("he-IL")}</TableCell>
                       <TableCell>{o.customer_name || "—"}</TableCell>
                       <TableCell>{o.quantity}</TableCell>
-                      <TableCell className="font-medium">₪{o.revenue.toFixed(0)}</TableCell>
+                      <TableCell className="font-medium">
+                        {o.bundleName ? (
+                          <Badge variant="secondary" className="font-normal">במארז: {o.bundleName}</Badge>
+                        ) : (
+                          <>₪{o.revenue.toFixed(0)}</>
+                        )}
+                      </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
