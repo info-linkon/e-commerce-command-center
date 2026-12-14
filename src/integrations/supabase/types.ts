@@ -1121,6 +1121,7 @@ export type Database = {
         Row: {
           bundle_variation_id: string | null
           created_at: string
+          custom_name: string | null
           id: string
           order_id: string
           quantity: number
@@ -1131,6 +1132,7 @@ export type Database = {
         Insert: {
           bundle_variation_id?: string | null
           created_at?: string
+          custom_name?: string | null
           id?: string
           order_id: string
           quantity?: number
@@ -1141,6 +1143,7 @@ export type Database = {
         Update: {
           bundle_variation_id?: string | null
           created_at?: string
+          custom_name?: string | null
           id?: string
           order_id?: string
           quantity?: number

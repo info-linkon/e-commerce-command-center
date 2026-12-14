@@ -876,7 +876,7 @@ const OrderDetail = () => {
               item.product_variations?.sku ||
               undefined;
             return {
-              details: `${item.product_variations?.products?.name_ar || item.product_variations?.products?.name || ""}${varName && !["ברירת מחדל", "default"].includes(varName.toLowerCase()) ? ` - ${varName}` : ""}`.trim(),
+              details: !item.variation_id ? (item.custom_name || "פריט כללי") : `${item.product_variations?.products?.name_ar || item.product_variations?.products?.name || ""}${varName && !["ברירת מחדל", "default"].includes(varName.toLowerCase()) ? ` - ${varName}` : ""}`.trim(),
               amount: item.quantity,
               price: Number(item.unit_price),
               catalog_number: varSku,
@@ -916,7 +916,7 @@ const OrderDetail = () => {
               {items.map((item: any) => (
                 <TableRow key={item.id}>
                   <TableCell>
-                    <div>{item.product_variations?.products?.name_ar || item.product_variations?.products?.name || "—"}</div>
+                    <div>{!item.variation_id ? <>{item.custom_name || "פריט כללי"} <Badge variant="secondary" className="text-[10px] px-1 py-0 mr-1">כללי</Badge></> : (item.product_variations?.products?.name_ar || item.product_variations?.products?.name || "—")}</div>
                     {item.product_variations?.products?.name_ar && item.product_variations?.products?.name && (
                       <div className="text-xs text-muted-foreground">{item.product_variations?.products?.name}</div>
                     )}
@@ -1159,7 +1159,7 @@ const OrderDetail = () => {
             item.product_variations?.sku ||
             undefined;
           return {
-            details: `${item.product_variations?.products?.name_ar || item.product_variations?.products?.name || ""}${varName && !["ברירת מחדל", "default"].includes(varName.toLowerCase()) ? ` - ${varName}` : ""}`.trim(),
+            details: !item.variation_id ? (item.custom_name || "פריט כללי") : `${item.product_variations?.products?.name_ar || item.product_variations?.products?.name || ""}${varName && !["ברירת מחדל", "default"].includes(varName.toLowerCase()) ? ` - ${varName}` : ""}`.trim(),
             amount: item.quantity,
             price: Number(item.unit_price),
             catalog_number: varSku,
