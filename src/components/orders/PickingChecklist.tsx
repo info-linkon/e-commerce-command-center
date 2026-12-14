@@ -155,7 +155,10 @@ const PickingChecklist = ({ orderId, pickingStatus }: PickingChecklistProps) => 
                 <div className="space-y-2">
                   {group.map((item: any, unitIndex: number) => {
                     const variation = item.product_variations;
-                    const productName = variation?.products?.name_ar || variation?.products?.name || "—";
+                    const isGeneral = !item.variation_id;
+                    const productName = isGeneral
+                      ? `פריט כללי: ${item.order_items?.custom_name || "ללא שם"}`
+                      : variation?.products?.name_ar || variation?.products?.name || "—";
                     const variationName = variation?.name_ar || variation?.name || "";
                     const variationSku = variation?.sku || variation?.products?.sku || null;
                     const imageUrl = variation?.products?.image_url || null;

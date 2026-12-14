@@ -85,6 +85,7 @@ const PosPage = () => {
   const [orderDate, setOrderDate] = useState<Date>(new Date());
   const [customItemOpen, setCustomItemOpen] = useState(false);
   const [customItemPrice, setCustomItemPrice] = useState<string>("");
+  const [customItemName, setCustomItemName] = useState<string>("");
   // Payment link created by the "send link to customer" option — shown so it can
   // also be copied and sent by hand (WhatsApp, etc.).
   const [paymentLinkInfo, setPaymentLinkInfo] = useState<{
@@ -275,7 +276,12 @@ const PosPage = () => {
   };
 
   const addCustomItem = () => {
+    const name = customItemName.trim();
     const price = parseFloat(customItemPrice);
+    if (!name) {
+      toast.error("כתוב מה הפריט");
+      return;
+    }
     if (!price || price <= 0) {
       toast.error("הכנס מחיר חוקי");
       return;
@@ -285,12 +291,13 @@ const PosPage = () => {
       cart_uid: uid,
       variation_id: undefined,
       variation_name: "",
-      product_name: "פריט כללי",
+      product_name: name,
       quantity: 1,
       unit_price: price,
       is_custom: true,
     }]);
     setCustomItemPrice("");
+    setCustomItemName("");
     setCustomItemOpen(false);
   };
 
@@ -407,6 +414,7 @@ const PosPage = () => {
           unit_price: c.unit_price,
           total_price: c.quantity * c.unit_price,
           bundle_variation_id: c.bundle_variation_id || undefined,
+          custom_name: c.is_custom ? c.product_name : undefined,
         })),
       } as any);
 
@@ -618,7 +626,7 @@ const PosPage = () => {
               ))}
             </SelectContent>
           </Select>
-          <Button variant="outline" size="icon" onClick={() => { setCustomItemPrice(""); setCustomItemOpen(true); }} title="הוסף פריט כללי">
+          <Button variant="outline" size="icon" onClick={() => { setCustomItemPrice(""); setCustomItemName(""); setCustomItemOpen(true); }} title="הוסף פריט כללי">
             <Tag className="h-4 w-4" />
           </Button>
         </div>
@@ -1110,6 +1118,16 @@ const PosPage = () => {
           </DialogHeader>
           <div className="space-y-3">
             <div>
+              <Label>מה הפריט? *</Label>
+              <Input
+                value={customItemName}
+                onChange={(e) => setCustomItemName(e.target.value)}
+                placeholder="לדוגמה: כיסוי לכרית"
+                dir="rtl"
+                autoFocus
+              />
+            </div>
+            <div>
               <Label>מחיר (₪) *</Label>
               <Input
                 type="number"
@@ -1121,11 +1139,10 @@ const PosPage = () => {
                 placeholder="0.00"
                 dir="ltr"
                 className="text-left"
-                autoFocus
               />
             </div>
             <p className="text-xs text-muted-foreground">
-              פריט כללי לא משתייך למוצר ולא משפיע על המלאי או על תהליך הליקוט.
+              פריט כללי לא משתייך למוצר ולא משפיע על המלאי, אבל יופיע ברשימת הליקוט בשם שכתבת.
             </p>
           </div>
           <DialogFooter>

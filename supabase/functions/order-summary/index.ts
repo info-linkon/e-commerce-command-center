@@ -105,7 +105,7 @@ Deno.serve(async (req) => {
     // Get order items with product/variation info
     const { data: rawItems } = await supabase
       .from("order_items")
-      .select("quantity, unit_price, total_price, variation_id, bundle_variation_id, order_id")
+      .select("quantity, unit_price, total_price, variation_id, bundle_variation_id, order_id, custom_name")
       .eq("order_id", (order as any).id);
 
     // Enrich items with names
@@ -169,6 +169,11 @@ Deno.serve(async (req) => {
       const compareAtPrice = compareAt && compareAt > unit ? compareAt : null;
 
       const isHe = (order as any).lang === "he";
+      // General (custom) line: no product — show what the cashier wrote.
+      if (!item.variation_id && (item as any).custom_name) {
+        nameAr = nameHe = (item as any).custom_name;
+      }
+
       items.push({
         // Default to the order's language; the page overrides by viewer language.
         name: isHe ? nameHe : nameAr,

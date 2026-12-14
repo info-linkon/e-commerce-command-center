@@ -48,6 +48,8 @@ export interface OrderItem {
   unit_price: number;
   total_price: number;
   bundle_variation_id?: string;
+  /** What a general (custom) line is, when it has no product. */
+  custom_name?: string;
 }
 
 export function useOrders(status?: OrderStatus) {
@@ -334,10 +336,16 @@ export function useAssignWarehouse() {
       if (updateErr) throw updateErr;
 
       // 4. Create picking items (bundle lines expand to component rows, regular lines stay single)
-      const pickingItems: Array<{ order_id: string; order_item_id: string; variation_id: string; quantity: number }> = [];
+      const pickingItems: Array<{ order_id: string; order_item_id: string; variation_id: string | null; quantity: number }> = [];
 
       for (const item of items) {
-        if (!item.variation_id) continue; // skip custom (general) line items — no picking needed
+        if (!item.variation_id) {
+          // General (custom) line: no stock, but it still has to be packed.
+          for (let u = 0; u < Math.max(1, Number(item.quantity) || 1); u++) {
+            pickingItems.push({ order_id: orderId, order_item_id: item.id, variation_id: null, quantity: 1 });
+          }
+          continue;
+        }
         const { data: bundle } = await supabase
           .from("bundles")
           .select("id, bundle_type")

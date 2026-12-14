@@ -13,6 +13,8 @@ import { Calendar } from "@/components/ui/calendar";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, LineChart, Line } from "recharts";
 import { cn } from "@/lib/utils";
+import { componentsForLine } from "@/lib/bundle-component-sales";
+import { loadBundleComponentSales } from "@/lib/bundle-component-sales-loader";
 
 const VAT_RATE = 0.18;
 
@@ -174,7 +176,7 @@ const BundlePerformancePage = () => {
       const orderIds = new Set<string>();
       const byVariation: Record<string, { name: string; quantity: number; revenue: number; cost: number }> = {};
       const byMonth: Record<string, { month: string; quantity: number; revenue: number; profit: number }> = {};
-      const orders: { id: string; order_number: number; created_at: string; customer_name: string | null; quantity: number; revenue: number }[] = [];
+      const orders: { id: string; order_number: number; created_at: string; customer_name: string | null; quantity: number; revenue: number; bundleName?: string }[] = [];
 
       for (const it of rows) {
         const o = (it as any).orders;
@@ -208,10 +210,47 @@ const BundlePerformancePage = () => {
 
         orders.push({ id: o.id, order_number: o.order_number, created_at: o.created_at, customer_name: o.customer_name, quantity: qty, revenue: gross });
       }
+      // Units of this bundle that went out inside OTHER bundles (e.g. a bag that
+      // is also a component of a bigger package). Units and component cost only —
+      // the revenue belongs to the outer bundle.
+      const soldAsItself = quantity;
+      const inBundles = await loadBundleComponentSales({
+        variationIds: pvIds,
+        excludeProductId: productId!,
+        startDate,
+        endDate,
+      });
+      let bundleUnits = 0;
+      for (const bl of inBundles.lines) {
+        const comps = componentsForLine(bl, inBundles.maps);
+        if (comps.length === 0) continue;
+        const o = bl.orders;
+        let lineUnits = 0;
+        for (const { def, units } of comps) {
+          const lineCost = (def.varCost > 0 ? def.varCost : unitCostSimple || fallbackUnitCost) * units;
+          lineUnits += units;
+          cost += lineCost;
+          const d = new Date(o.created_at);
+          const mKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+          if (!byMonth[mKey]) byMonth[mKey] = { month: mKey, quantity: 0, revenue: 0, profit: 0 };
+          byMonth[mKey].quantity += units;
+          byMonth[mKey].profit -= lineCost;
+        }
+        bundleUnits += lineUnits;
+        orderIds.add(o.id);
+        orders.push({
+          id: o.id, order_number: o.order_number, created_at: o.created_at, customer_name: o.customer_name,
+          quantity: lineUnits, revenue: 0, bundleName: inBundles.bundleNameOf(bl),
+        });
+      }
+      quantity += bundleUnits;
+
       orders.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
       return {
         quantity,
+        soldAsItself,
+        bundleUnits,
         revenueGross,
         revenueNet,
         cost,
@@ -230,7 +269,7 @@ const BundlePerformancePage = () => {
     const headers = ["מס׳ הזמנה", "תאריך", "לקוח", "כמות", "סכום"];
     const rows = perf.orders.map((o) => [
       o.order_number, new Date(o.created_at).toLocaleDateString("he-IL"),
-      o.customer_name || "", o.quantity, o.revenue.toFixed(2),
+      o.customer_name || "", o.quantity, o.bundleName ? `בתוך: ${o.bundleName}` : o.revenue.toFixed(2),
     ]);
     const csv = [headers, ...rows].map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
     const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
@@ -246,7 +285,9 @@ const BundlePerformancePage = () => {
   const displayName = p?.name_ar || p?.name || "מארז";
 
   const cards = perf ? [
-    { label: "כמות שנמכרה", value: perf.quantity.toString() },
+    { label: "נמכר כמארז", value: perf.soldAsItself.toString() },
+    { label: "נמכר בתוך מארזים אחרים", value: perf.bundleUnits.toString() },
+    { label: "סה\"כ יחידות", value: perf.quantity.toString() },
     { label: "הזמנות", value: perf.orderCount.toString() },
     { label: "הכנסות ברוטו", value: `₪${perf.revenueGross.toFixed(0)}` },
     { label: "הכנסות נטו", value: `₪${perf.revenueNet.toFixed(0)}` },
@@ -429,7 +470,13 @@ const BundlePerformancePage = () => {
                       <TableCell className="text-xs">{new Date(o.created_at).toLocaleDateString("he-IL")}</TableCell>
                       <TableCell>{o.customer_name || "—"}</TableCell>
                       <TableCell>{o.quantity}</TableCell>
-                      <TableCell className="font-medium">₪{o.revenue.toFixed(0)}</TableCell>
+                      <TableCell className="font-medium">
+                        {o.bundleName ? (
+                          <Badge variant="secondary" className="font-normal">בתוך: {o.bundleName}</Badge>
+                        ) : (
+                          <>₪{o.revenue.toFixed(0)}</>
+                        )}
+                      </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>

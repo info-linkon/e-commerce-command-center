@@ -2,7 +2,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 
-const pickingItemsSelect = "*, order_items(id, quantity, variation_id, bundle_variation_id, product_variations(id, name, name_ar, sku, products(name, name_ar, sku, image_url))), product_variations(id, name, name_ar, sku, products(name, name_ar, sku, image_url))";
+const pickingItemsSelect = "*, order_items(id, quantity, variation_id, bundle_variation_id, custom_name, product_variations(id, name, name_ar, sku, products(name, name_ar, sku, image_url))), product_variations(id, name, name_ar, sku, products(name, name_ar, sku, image_url))";
 
 async function fetchPickingItems(orderId: string) {
   const { data, error } = await supabase
@@ -25,8 +25,10 @@ async function rebuildMissingPickingItems(orderId: string) {
   if (orderError) throw orderError;
   if (!order?.assigned_warehouse_id || order.status === "cancelled") return false;
 
-  const orderItems = ((order.order_items as any[]) || []).filter((item) => item.variation_id);
-  if (orderItems.length === 0) return false;
+  const allItems = (order.order_items as any[]) || [];
+  const orderItems = allItems.filter((item) => item.variation_id);
+  const generalItems = allItems.filter((item) => !item.variation_id);
+  if (allItems.length === 0) return false;
 
   const productIds = Array.from(
     new Set(orderItems.map((item) => item.product_variations?.product_id).filter(Boolean))
@@ -94,7 +96,7 @@ async function rebuildMissingPickingItems(orderId: string) {
   const pickingItems: Array<{
     order_id: string;
     order_item_id: string;
-    variation_id: string;
+    variation_id: string | null;
     quantity: number;
   }> = [];
 
@@ -132,6 +134,13 @@ async function rebuildMissingPickingItems(orderId: string) {
         variation_id: item.variation_id,
         quantity: 1,
       });
+    }
+  }
+
+  // General (custom) lines: no product, still packed — one row per unit.
+  for (const item of generalItems) {
+    for (let i = 0; i < Math.max(1, Number(item.quantity) || 1); i++) {
+      pickingItems.push({ order_id: orderId, order_item_id: item.id, variation_id: null, quantity: 1 });
     }
   }
 
