@@ -230,3 +230,26 @@ export function useTogglePickedItem() {
     onError: () => toast.error("שגיאה בעדכון ליקוט"),
   });
 }
+
+/** Name (or rename) a general (custom) order line — e.g. while picking. */
+export function useRenameGeneralItem() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ orderItemId, name }: { orderItemId: string; name: string; orderId: string }) => {
+      const trimmed = name.trim();
+      if (!trimmed) throw new Error("כתוב מה הפריט");
+      const { error } = await supabase
+        .from("order_items")
+        .update({ custom_name: trimmed })
+        .eq("id", orderItemId)
+        .is("variation_id", null);
+      if (error) throw error;
+    },
+    onSuccess: (_, { orderId }) => {
+      qc.invalidateQueries({ queryKey: ["picking_items", orderId] });
+      qc.invalidateQueries({ queryKey: ["orders"] });
+      toast.success("שם הפריט נשמר");
+    },
+    onError: (e: any) => toast.error(e?.message || "שגיאה בשמירת השם"),
+  });
+}
