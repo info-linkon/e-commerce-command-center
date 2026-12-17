@@ -1,8 +1,11 @@
-import { CheckCircle2, Circle, Loader2, Package, User } from "lucide-react";
+import { useState } from "react";
+import { CheckCircle2, Circle, Loader2, Package, Pencil, User } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
-import { usePickingItems, useTogglePickedItem } from "@/hooks/usePickingItems";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { usePickingItems, useRenameGeneralItem, useTogglePickedItem } from "@/hooks/usePickingItems";
 import { useUserNames } from "@/hooks/useUserNames";
 
 const pickingLabels: Record<string, string> = {
@@ -25,7 +28,17 @@ interface PickingChecklistProps {
 const PickingChecklist = ({ orderId, pickingStatus }: PickingChecklistProps) => {
   const { data: items, isLoading } = usePickingItems(orderId);
   const togglePicked = useTogglePickedItem();
+  const renameGeneral = useRenameGeneralItem();
+  const [editing, setEditing] = useState<{ orderItemId: string; value: string } | null>(null);
   const { nameOf } = useUserNames();
+
+  const saveName = () => {
+    if (!editing) return;
+    renameGeneral.mutate(
+      { orderItemId: editing.orderItemId, name: editing.value, orderId },
+      { onSuccess: () => setEditing(null) },
+    );
+  };
   const status = pickingStatus || "not_started";
 
   if (isLoading) {
@@ -163,9 +176,12 @@ const PickingChecklist = ({ orderId, pickingStatus }: PickingChecklistProps) => 
                     const variationSku = variation?.sku || variation?.products?.sku || null;
                     const imageUrl = variation?.products?.image_url || null;
 
+                    const canEditName = isGeneral && unitIndex === 0;
+                    const isEditingThis = canEditName && editing?.orderItemId === item.order_item_id;
+
                     return (
+                      <div key={item.id} className="space-y-2">
                       <label
-                        key={item.id}
                         className={`flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${
                           item.picked
                             ? "bg-green-50 border-green-200 dark:bg-green-950/20 dark:border-green-800"
@@ -195,6 +211,22 @@ const PickingChecklist = ({ orderId, pickingStatus }: PickingChecklistProps) => 
                         <div className="flex-1 min-w-0">
                           <div className="font-medium text-sm flex items-center gap-2">
                             <span>{productName}</span>
+                            {canEditName && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="h-6 w-6"
+                                title="כתוב / תקן מה הפריט"
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  setEditing({ orderItemId: item.order_item_id, value: item.order_items?.custom_name || "" });
+                                }}
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
                             {Number(item.quantity) > 1 && (
                               <Badge variant="secondary" className="text-[11px] px-1.5 py-0">
                                 ×{item.quantity}
@@ -231,6 +263,28 @@ const PickingChecklist = ({ orderId, pickingStatus }: PickingChecklistProps) => 
                           <Circle className="h-4 w-4 text-muted-foreground shrink-0" />
                         )}
                       </label>
+                      {isEditingThis && (
+                        <div className={`flex items-center gap-2 ${isBundle ? "mr-4" : ""}`}>
+                          <Input
+                            dir="rtl"
+                            autoFocus
+                            value={editing!.value}
+                            placeholder="מה הפריט? לדוגמה: כיסוי לכרית"
+                            onChange={(e) => setEditing({ ...editing!, value: e.target.value })}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") saveName();
+                              if (e.key === "Escape") setEditing(null);
+                            }}
+                          />
+                          <Button size="sm" disabled={renameGeneral.isPending || !editing!.value.trim()} onClick={saveName}>
+                            {renameGeneral.isPending ? "שומר..." : "שמור"}
+                          </Button>
+                          <Button size="sm" variant="outline" disabled={renameGeneral.isPending} onClick={() => setEditing(null)}>
+                            ביטול
+                          </Button>
+                        </div>
+                      )}
+                      </div>
                     );
                   })}
                 </div>
