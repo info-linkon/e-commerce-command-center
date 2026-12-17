@@ -13,8 +13,9 @@ import {
 } from "./shared.ts";
 import { FINANCE_TOOLS } from "./finance.ts";
 import { META_TOOLS } from "./meta.ts";
+import { CARD_TOOLS } from "./cards.ts";
 
-const SERVER_INFO = { name: "elwejha-store-data", version: "1.1.0" };
+const SERVER_INFO = { name: "elwejha-store-data", version: "1.2.0" };
 const SUPPORTED_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
 const cors = {
@@ -359,7 +360,7 @@ const TOOLS: Tool[] = [
 
 ];
 
-const ALL_TOOLS: Tool[] = [...TOOLS, ...FINANCE_TOOLS, ...META_TOOLS];
+const ALL_TOOLS: Tool[] = [...TOOLS, ...FINANCE_TOOLS, ...CARD_TOOLS, ...META_TOOLS];
 const TOOL_MAP = new Map(ALL_TOOLS.map((t) => [t.name, t]));
 
 // ---------- JSON-RPC / MCP ----------
@@ -381,7 +382,7 @@ async function handleRpc(db: SupabaseClient, msg: any): Promise<any | null> {
         capabilities: { tools: { listChanged: false } },
         serverInfo: SERVER_INFO,
         instructions:
-          "Read-only access to the Elwejha store data (CRM): sales, orders, products, stock, customers, deliveries, payments, expenses, profitability, monthly P&L, shipping costs — and Meta (ads, pixel, Facebook Page, Instagram). Amounts are in ILS (₪); dates are Israel time (YYYY-MM-DD). Sales exclude cancelled, unfulfilled and deleted orders, matching the CRM reports. Nothing can be changed through this server.",
+          "Read-only access to the Elwejha store data (CRM): sales, orders, products, stock, customers, deliveries, payments, card payment failures and their reasons, expenses, profitability, monthly P&L, shipping costs — and Meta (ads, pixel, Facebook Page, Instagram). Amounts are in ILS (₪); dates are Israel time (YYYY-MM-DD). Sales exclude cancelled, unfulfilled and deleted orders, matching the CRM reports. Nothing can be changed through this server.",
       });
     }
     case "ping":
