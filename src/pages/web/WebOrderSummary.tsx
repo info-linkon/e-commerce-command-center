@@ -173,7 +173,7 @@ export default function WebOrderSummary() {
 
   const totalSavings = (items || []).reduce(
     (sum: number, it: any) =>
-      it.compareAtPrice ? sum + (Number(it.compareAtPrice) - Number(it.unitPrice)) * Number(it.quantity || 1) : sum,
+      it.compareAtPrice && !it.isGift ? sum + (Number(it.compareAtPrice) - Number(it.unitPrice)) * Number(it.quantity || 1) : sum,
     0,
   );
 
@@ -263,10 +263,16 @@ export default function WebOrderSummary() {
                   <p className="text-xs text-muted-foreground">{item.variationName}</p>
                 )}
                 <p className="text-xs text-muted-foreground mt-0.5 flex items-center gap-1.5 flex-wrap">
+                  {item.isGift ? (
+                    <span className="text-[10px] font-bold text-primary bg-primary/10 rounded px-1.5 py-0.5">
+                      🎁 {t("هدية", "מתנה")}
+                    </span>
+                  ) : (
                   <span>
                     {item.quantity} × ₪{Number(item.unitPrice).toFixed(2)}
                   </span>
-                  {item.compareAtPrice && (
+                  )}
+                  {!item.isGift && item.compareAtPrice && (
                     <>
                       <span className="line-through opacity-70">₪{Number(item.compareAtPrice).toFixed(2)}</span>
                       <span className="text-[10px] font-bold text-green-700 bg-green-100 rounded px-1.5 py-0.5">
@@ -277,7 +283,7 @@ export default function WebOrderSummary() {
                   )}
                 </p>
               </div>
-              <span className="font-bold text-sm shrink-0">₪{Number(item.totalPrice).toFixed(2)}</span>
+              <span className="font-bold text-sm shrink-0">{item.isGift ? t("هدية", "מתנה") : `₪${Number(item.totalPrice).toFixed(2)}`}</span>
             </div>
           ))}
         </div>

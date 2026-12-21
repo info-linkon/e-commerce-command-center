@@ -1122,6 +1122,7 @@ export type Database = {
           bundle_variation_id: string | null
           created_at: string
           custom_name: string | null
+          is_gift: boolean
           id: string
           order_id: string
           quantity: number
@@ -1133,6 +1134,7 @@ export type Database = {
           bundle_variation_id?: string | null
           created_at?: string
           custom_name?: string | null
+          is_gift?: boolean
           id?: string
           order_id: string
           quantity?: number
@@ -1144,6 +1146,7 @@ export type Database = {
           bundle_variation_id?: string | null
           created_at?: string
           custom_name?: string | null
+          is_gift?: boolean
           id?: string
           order_id?: string
           quantity?: number

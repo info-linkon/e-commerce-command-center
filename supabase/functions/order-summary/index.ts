@@ -105,7 +105,7 @@ Deno.serve(async (req) => {
     // Get order items with product/variation info
     const { data: rawItems } = await supabase
       .from("order_items")
-      .select("quantity, unit_price, total_price, variation_id, bundle_variation_id, order_id, custom_name")
+      .select("quantity, unit_price, total_price, variation_id, bundle_variation_id, order_id, custom_name, is_gift")
       .eq("order_id", (order as any).id);
 
     // Enrich items with names
@@ -187,7 +187,8 @@ Deno.serve(async (req) => {
         quantity: item.quantity,
         unitPrice: item.unit_price,
         totalPrice: item.total_price,
-        compareAtPrice,
+        compareAtPrice: (item as any).is_gift ? null : compareAtPrice,
+        isGift: !!(item as any).is_gift,
       });
     }
 

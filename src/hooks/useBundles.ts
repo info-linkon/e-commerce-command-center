@@ -3,6 +3,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { TablesInsert } from "@/integrations/supabase/types";
 import { toast } from "sonner";
 import { syncProductToWoo } from "@/lib/wooProductSync";
+import { copyName, copySku, copySlug } from "@/lib/copy-names";
 
 export function useBundles() {
   return useQuery({
@@ -138,82 +139,108 @@ export function useDuplicateBundle() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({ bundleId, productId }: { bundleId: string; productId: string }) => {
-      // Fetch source product
-      const { data: srcProduct, error: pErr } = await supabase
-        .from("products")
-        .select("*")
-        .eq("id", productId)
-        .single();
+      const seed = Math.random().toString(36).slice(2, 6);
+      const [{ data: srcProduct, error: pErr }, { data: srcBundle, error: bErr }] = await Promise.all([
+        supabase.from("products").select("*").eq("id", productId).single(),
+        supabase.from("bundles").select("*").eq("id", bundleId).single(),
+      ]);
       if (pErr) throw pErr;
+      if (bErr) throw bErr;
 
-      // Create duplicate product
-      const { id, product_number, created_at, updated_at, sku, woo_id, ...productFields } = srcProduct;
+      // The copy starts as a hidden draft with its own slug / SKU (slug is unique,
+      // which is what made every duplicate fail before).
+      const { id: _id, product_number: _n, created_at: _c, updated_at: _u, woo_id: _w, ...productFields } = srcProduct as any;
       const { data: newProduct, error: npErr } = await supabase
         .from("products")
-        .insert({ ...productFields, name: `${productFields.name} (עותק)`, sku: sku ? `${sku}-copy-${Date.now()}` : null, woo_id: null })
+        .insert({
+          ...productFields,
+          name: copyName(productFields.name),
+          name_ar: copyName(productFields.name_ar, "(نسخة)"),
+          slug: copySlug(productFields.slug, seed),
+          sku: copySku(productFields.sku, seed),
+          woo_id: null,
+          is_published: false,
+        })
         .select()
         .single();
       if (npErr) throw npErr;
 
-      // Fetch source bundle
-      const { data: srcBundle, error: bErr } = await supabase
-        .from("bundles")
-        .select("*")
-        .eq("id", bundleId)
-        .single();
-      if (bErr) throw bErr;
+      try {
+        // The bundle product's own variations (the sellable "ברירת מחדל" line).
+        const { data: srcPVs, error: pvErr } = await supabase.from("product_variations").select("*").eq("product_id", productId);
+        if (pvErr) throw pvErr;
+        if (srcPVs && srcPVs.length > 0) {
+          const { error } = await supabase.from("product_variations").insert(
+            srcPVs.map(({ id: _i, created_at: _ca, updated_at: _ua, woo_id: _wi, product_id: _p, ...v }: any) => ({
+              ...v, product_id: newProduct.id, sku: copySku(v.sku, seed), woo_id: null,
+            })),
+          );
+          if (error) throw error;
+        }
 
-      // Create duplicate bundle
-      const { data: newBundle, error: nbErr } = await supabase
-        .from("bundles")
-        .insert({ product_id: newProduct.id, bundle_type: srcBundle.bundle_type })
-        .select()
-        .single();
-      if (nbErr) throw nbErr;
+        const { id: _bid, product_id: _bp, created_at: _bc, ...bundleFields } = srcBundle as any;
+        const { data: newBundle, error: nbErr } = await supabase
+          .from("bundles")
+          .insert({ ...bundleFields, product_id: newProduct.id })
+          .select()
+          .single();
+        if (nbErr) throw nbErr;
 
-      // Duplicate bundle_items
-      const { data: srcItems } = await supabase
-        .from("bundle_items")
-        .select("variation_id, quantity")
-        .eq("bundle_id", bundleId);
-      if (srcItems && srcItems.length > 0) {
-        await supabase
-          .from("bundle_items")
-          .insert(srcItems.map((i) => ({ ...i, bundle_id: newBundle.id })));
-      }
+        const { data: srcItems, error: siErr } = await supabase
+          .from("bundle_items").select("variation_id, quantity").eq("bundle_id", bundleId);
+        if (siErr) throw siErr;
+        if (srcItems && srcItems.length > 0) {
+          const { error } = await supabase.from("bundle_items").insert(srcItems.map((i) => ({ ...i, bundle_id: newBundle.id })));
+          if (error) throw error;
+        }
 
-      // Duplicate bundle_variations + their items
-      const { data: srcVars } = await supabase
-        .from("bundle_variations")
-        .select("*, bundle_variation_items(variation_id, quantity)")
-        .eq("bundle_id", bundleId);
-      if (srcVars && srcVars.length > 0) {
-        for (const sv of srcVars) {
+        const { data: srcVars, error: svErr } = await supabase
+          .from("bundle_variations").select("*, bundle_variation_items(variation_id, quantity)").eq("bundle_id", bundleId);
+        if (svErr) throw svErr;
+        for (const sv of srcVars || []) {
+          const { id: _vid, bundle_id: _vb, created_at: _vc, woo_id: _vw, bundle_variation_items, ...varFields } = sv as any;
           const { data: newVar, error: nvErr } = await supabase
             .from("bundle_variations")
-            .insert({ bundle_id: newBundle.id, name: sv.name, price: sv.price })
+            .insert({ ...varFields, bundle_id: newBundle.id, sku: copySku(varFields.sku, seed), woo_id: null })
             .select()
             .single();
-          if (nvErr) continue;
-          const varItems = (sv as any).bundle_variation_items || [];
+          if (nvErr) throw nvErr;
+          const varItems = bundle_variation_items || [];
           if (varItems.length > 0) {
-            await supabase
-              .from("bundle_variation_items")
-              .insert(varItems.map((vi: any) => ({ variation_id: vi.variation_id, quantity: vi.quantity, bundle_variation_id: newVar.id })));
+            const { error } = await supabase.from("bundle_variation_items").insert(
+              varItems.map((vi: any) => ({ variation_id: vi.variation_id, quantity: vi.quantity, bundle_variation_id: newVar.id })),
+            );
+            if (error) throw error;
           }
         }
-      }
 
-      return newBundle;
+        return newBundle;
+      } catch (err) {
+        // Don't leave a half-made copy behind.
+        const { data: b } = await supabase.from("bundles").select("id").eq("product_id", newProduct.id).maybeSingle();
+        if (b) {
+          const { data: vs } = await supabase.from("bundle_variations").select("id").eq("bundle_id", b.id);
+          const vIds = (vs || []).map((v) => v.id);
+          if (vIds.length) {
+            await supabase.from("bundle_variation_items").delete().in("bundle_variation_id", vIds);
+            await supabase.from("bundle_variations").delete().in("id", vIds);
+          }
+          await supabase.from("bundle_items").delete().eq("bundle_id", b.id);
+          await supabase.from("bundles").delete().eq("id", b.id);
+        }
+        await supabase.from("product_variations").delete().eq("product_id", newProduct.id);
+        await supabase.from("products").delete().eq("id", newProduct.id);
+        throw err;
+      }
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["bundles"] });
       qc.invalidateQueries({ queryKey: ["products"] });
-      toast.success("המארז שוכפל בהצלחה");
+      toast.success("המארז שוכפל — העותק נשמר כטיוטה לא מפורסמת");
     },
     onError: (err: any) => {
       console.error("Duplicate bundle error:", err, JSON.stringify(err));
-      toast.error("שגיאה בשכפול מארז");
+      toast.error(`שגיאה בשכפול מארז: ${err?.message || "unknown"}`);
     },
   });
 }

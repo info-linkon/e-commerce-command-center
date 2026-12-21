@@ -1,5 +1,5 @@
 import { useState, useMemo } from "react";
-import { Search, ShoppingCart, Plus, Minus, Trash2, Package, Percent, BadgeDollarSign, CalendarIcon, Tag, Copy, Check } from "lucide-react";
+import { Search, ShoppingCart, Plus, Minus, Trash2, Package, Percent, BadgeDollarSign, CalendarIcon, Tag, Copy, Check, Gift } from "lucide-react";
 import { format } from "date-fns";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -29,6 +29,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { toast } from "sonner";
 import { copyText } from "@/lib/clipboard";
 import { ORDER_CHANNELS, saveOrderChannel, type OrderChannel } from "@/lib/order-channel";
+import { matchBundles, type BundleComposition } from "@/lib/pos-bundle-match";
 
 interface CartItem {
   // For regular products: variation_id is the product variation UUID. The cart key uses this id.
@@ -41,6 +42,13 @@ interface CartItem {
   bundle_variation_id?: string;
   is_custom?: boolean;
   cart_uid: string;
+  /** Given free: unit_price is 0, original_price keeps the list price for display. */
+  is_gift?: boolean;
+  original_price?: number;
+  /** Set on a bundle line the POS formed automatically from loose items. */
+  auto_bundle_key?: string;
+  /** The loose items one auto-bundle replaced, to split it back. */
+  parts?: { variation_id: string; variation_name: string; product_name: string; unit_price: number; quantity: number }[];
 }
 
 interface GroupedProduct {
@@ -141,7 +149,17 @@ const PosPage = () => {
           .order("name");
         bundleProductVariations = pvs || [];
       }
-      return { bundles: data || [], bundleVars, bundleProductVariations };
+      // Contents of each bundle (simple: bundle_items; variable: per option) for auto-bundling.
+      const allIds = (data || []).map(b => b.id);
+      const [{ data: bItems }, { data: bvItems }] = await Promise.all([
+        allIds.length
+          ? supabase.from("bundle_items").select("bundle_id, variation_id, quantity").in("bundle_id", allIds)
+          : Promise.resolve({ data: [] as any[] }),
+        bundleVars.length
+          ? supabase.from("bundle_variation_items").select("bundle_variation_id, variation_id, quantity").in("bundle_variation_id", bundleVars.map((b: any) => b.id))
+          : Promise.resolve({ data: [] as any[] }),
+      ]);
+      return { bundles: data || [], bundleVars, bundleProductVariations, bundleItems: bItems || [], bundleVariationItems: bvItems || [] };
     },
   });
 
@@ -256,6 +274,129 @@ const PosPage = () => {
     return { bundleId: bundle.id, type: bundle.bundle_type, inStock: anyInStock, variationStock: varStock };
   };
 
+  // Bundles the POS can form automatically from loose items in the cart.
+  const { compositions, bundleVariationIds } = useMemo(() => {
+    const out: BundleComposition[] = [];
+    const ids = new Set<string>((allBundles?.bundleProductVariations || []).map((pv: any) => pv.id));
+    for (const gp of groupedProducts) {
+      if (!gp.isBundle) continue;
+      const bundle = allBundles?.bundles.find(b => b.product_id === gp.product_id);
+      if (!bundle) continue;
+      for (const v of gp.variations) {
+        const components = v.bundle_variation_id
+          ? (allBundles?.bundleVariationItems || []).filter((i: any) => i.bundle_variation_id === v.bundle_variation_id)
+          : (allBundles?.bundleItems || []).filter((i: any) => i.bundle_id === bundle.id);
+        // A bundle that lists its own sellable variation can't be formed from loose items.
+        if (components.length === 0 || components.some((c: any) => ids.has(c.variation_id))) continue;
+        out.push({
+          key: v.bundle_variation_id || v.id,
+          label: gp.product_name,
+          optionName: v.bundle_variation_id ? v.name : undefined,
+          variation_id: v.id,
+          bundle_variation_id: v.bundle_variation_id,
+          price: v.price,
+          components: components.map((c: any) => ({ variation_id: c.variation_id, quantity: Number(c.quantity) || 1 })),
+        });
+      }
+    }
+    return { compositions: out, bundleVariationIds: ids };
+  }, [groupedProducts, allBundles]);
+
+  const [declinedBundles, setDeclinedBundles] = useState<Set<string>>(new Set());
+
+  /** Replace loose items that make up a full bundle with the bundle at its price. */
+  const autoBundle = (items: CartItem[], declined: Set<string> = declinedBundles): CartItem[] => {
+    const isLoose = (c: CartItem) =>
+      !!c.variation_id && !c.is_custom && !c.is_gift && !c.auto_bundle_key && !c.bundle_variation_id && !bundleVariationIds.has(c.variation_id);
+    const loose = items.filter(isLoose);
+    if (loose.length === 0 || compositions.length === 0) return items;
+    const { matches } = matchBundles(
+      loose.map((c) => ({ variation_id: c.variation_id!, quantity: c.quantity, unit_price: c.unit_price })),
+      compositions,
+      declined,
+    );
+    if (matches.length === 0) return items;
+
+    let next = items.map((c) => ({ ...c }));
+    for (const m of matches) {
+      const parts: NonNullable<CartItem["parts"]> = [];
+      for (const comp of m.composition.components) {
+        let need = comp.quantity * m.times;
+        const perBundle = comp.quantity;
+        for (const line of next) {
+          if (need <= 0) break;
+          if (!isLoose(line) || line.variation_id !== comp.variation_id) continue;
+          const take = Math.min(line.quantity, need);
+          line.quantity -= take;
+          need -= take;
+          if (!parts.some((p) => p.variation_id === comp.variation_id)) {
+            parts.push({ variation_id: comp.variation_id, variation_name: line.variation_name, product_name: line.product_name, unit_price: line.unit_price, quantity: perBundle });
+          }
+        }
+      }
+      next = next.filter((c) => c.quantity > 0);
+      const uid = `auto-${m.composition.key}`;
+      const existing = next.find((c) => c.cart_uid === uid);
+      if (existing) existing.quantity += m.times;
+      else next.push({
+        cart_uid: uid,
+        variation_id: m.composition.variation_id,
+        bundle_variation_id: m.composition.bundle_variation_id,
+        variation_name: m.composition.optionName || "",
+        product_name: m.composition.label,
+        quantity: m.times,
+        unit_price: m.composition.price,
+        auto_bundle_key: m.composition.key,
+        parts,
+      });
+      toast.success(`נוצר מארז אוטומטית: ${m.composition.label}${m.times > 1 ? ` ×${m.times}` : ""} — חיסכון ₪${(m.savingEach * m.times).toFixed(2)}`);
+    }
+    return next;
+  };
+
+  const commitCart = (items: CartItem[]) => setCart(autoBundle(items));
+
+  /** Split an auto-formed bundle back into its items and don't re-form it in this sale. */
+  const breakBundle = (uid: string) => {
+    const line = cart.find((c) => c.cart_uid === uid);
+    if (!line?.auto_bundle_key) return;
+    const declined = new Set(declinedBundles).add(line.auto_bundle_key);
+    setDeclinedBundles(declined);
+    let next = cart.filter((c) => c.cart_uid !== uid);
+    for (const p of line.parts || []) {
+      const qty = p.quantity * line.quantity;
+      const existing = next.find((c) => c.variation_id === p.variation_id && !c.is_gift && !c.auto_bundle_key && !c.bundle_variation_id);
+      if (existing) next = next.map((c) => (c === existing ? { ...c, quantity: c.quantity + qty } : c));
+      else next.push({ cart_uid: p.variation_id, variation_id: p.variation_id, variation_name: p.variation_name, product_name: p.product_name, quantity: qty, unit_price: p.unit_price });
+    }
+    setCart(next);
+  };
+
+  /** Mark a line as a gift (price 0, shown as gift) or back to its price. */
+  const toggleGift = (uid: string) => {
+    const line = cart.find((c) => c.cart_uid === uid);
+    if (!line) return;
+    if (line.is_gift) {
+      // Back to a priced line; merge into an existing priced line of the same item.
+      const restored = { ...line, is_gift: false, unit_price: line.original_price ?? line.unit_price, original_price: undefined, cart_uid: line.cart_uid.replace(/-gift$/, "") };
+      const other = cart.find((c) => c !== line && c.cart_uid === restored.cart_uid);
+      const next = other
+        ? cart.filter((c) => c !== line).map((c) => (c === other ? { ...c, quantity: c.quantity + line.quantity } : c))
+        : cart.map((c) => (c === line ? restored : c));
+      commitCart(next);
+      return;
+    }
+    // One unit becomes a gift; the rest stay priced.
+    const giftUid = `${line.cart_uid}-gift`;
+    const giftLine = cart.find((c) => c.cart_uid === giftUid);
+    let next = line.quantity > 1
+      ? cart.map((c) => (c === line ? { ...c, quantity: c.quantity - 1 } : c))
+      : cart.filter((c) => c !== line);
+    if (giftLine) next = next.map((c) => (c === giftLine ? { ...c, quantity: c.quantity + 1 } : c));
+    else next = [...next, { ...line, cart_uid: giftUid, quantity: 1, is_gift: true, original_price: line.unit_price, unit_price: 0, auto_bundle_key: undefined, parts: undefined }];
+    setCart(next);
+  };
+
   const subtotal = useMemo(() => cart.reduce((sum, item) => sum + item.quantity * item.unit_price, 0), [cart]);
 
   const discountAmount = useMemo(() => {
@@ -267,11 +408,12 @@ const PosPage = () => {
   const total = subtotal - discountAmount + shippingPrice;
 
   const addToCart = (variation: { id: string; name: string; price: number; bundle_variation_id?: string }, productName: string) => {
-    const existing = cart.find((c) => c.variation_id === variation.id && c.bundle_variation_id === variation.bundle_variation_id);
+    const uid = variation.id + (variation.bundle_variation_id || "");
+    const existing = cart.find((c) => c.cart_uid === uid);
     if (existing) {
-      setCart(cart.map((c) => (c.variation_id === variation.id && c.bundle_variation_id === variation.bundle_variation_id) ? { ...c, quantity: c.quantity + 1 } : c));
+      commitCart(cart.map((c) => (c.cart_uid === uid ? { ...c, quantity: c.quantity + 1 } : c)));
     } else {
-      setCart([...cart, { cart_uid: variation.id + (variation.bundle_variation_id || ""), variation_id: variation.id, variation_name: variation.name, product_name: productName, quantity: 1, unit_price: variation.price, bundle_variation_id: variation.bundle_variation_id }]);
+      commitCart([...cart, { cart_uid: uid, variation_id: variation.id, variation_name: variation.name, product_name: productName, quantity: 1, unit_price: variation.price, bundle_variation_id: variation.bundle_variation_id }]);
     }
   };
 
@@ -317,7 +459,7 @@ const PosPage = () => {
   };
 
   const updateQuantity = (uid: string, delta: number) => {
-    setCart(cart.map((c) => {
+    commitCart(cart.map((c) => {
       if (c.cart_uid !== uid) return c;
       const newQ = c.quantity + delta;
       return newQ <= 0 ? c : { ...c, quantity: newQ };
@@ -329,7 +471,7 @@ const PosPage = () => {
       setCart(cart.filter((c) => c.cart_uid !== uid));
       return;
     }
-    setCart(cart.map((c) => (c.cart_uid === uid ? { ...c, quantity: qty } : c)));
+    commitCart(cart.map((c) => (c.cart_uid === uid ? { ...c, quantity: qty } : c)));
   };
 
   const removeFromCart = (uid: string) => {
@@ -415,6 +557,7 @@ const PosPage = () => {
           total_price: c.quantity * c.unit_price,
           bundle_variation_id: c.bundle_variation_id || undefined,
           custom_name: c.is_custom ? c.product_name : undefined,
+          is_gift: c.is_gift || undefined,
         })),
       } as any);
 
@@ -455,6 +598,7 @@ const PosPage = () => {
       }
 
       setCart([]);
+      setDeclinedBundles(new Set());
       setShowCreateOrder(false);
       setCustomerName("");
       setCustomerPhone("");
@@ -507,12 +651,39 @@ const PosPage = () => {
                     <div className="font-medium flex items-center justify-end gap-1">
                       {item.product_name}
                       {item.is_custom && <Badge variant="secondary" className="text-[9px] px-1 py-0">כללי</Badge>}
+                      {item.auto_bundle_key && <Badge variant="secondary" className="text-[9px] px-1 py-0">מארז אוטומטי</Badge>}
                     </div>
                     {item.variation_name && <div className="text-xs text-muted-foreground">{item.variation_name}</div>}
+                    <div className="flex items-center justify-end gap-1 mt-1">
+                      {item.auto_bundle_key && (
+                        <Button variant="ghost" size="sm" className="h-6 px-2 text-[11px]" onClick={() => breakBundle(item.cart_uid)} title="פרק את המארז לפריטים נפרדים">
+                          פרק מארז
+                        </Button>
+                      )}
+                      {!item.is_custom && (
+                        <Button
+                          variant={item.is_gift ? "default" : "ghost"}
+                          size="sm"
+                          className="h-6 px-2 text-[11px] gap-1"
+                          onClick={() => toggleGift(item.cart_uid)}
+                          title={item.is_gift ? "בטל מתנה" : "סמן יחידה אחת כמתנה"}
+                        >
+                          <Gift className="h-3 w-3" />
+                          {item.is_gift ? "מתנה ✓" : "מתנה"}
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 </div>
                 <div className="flex items-center justify-between mt-2">
-                  <div className="font-bold">₪{(item.quantity * item.unit_price).toFixed(2)}</div>
+                  {item.is_gift ? (
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-bold text-primary">מתנה</span>
+                      {!!item.original_price && <span className="text-xs text-muted-foreground line-through">₪{(item.quantity * item.original_price).toFixed(2)}</span>}
+                    </div>
+                  ) : (
+                    <div className="font-bold">₪{(item.quantity * item.unit_price).toFixed(2)}</div>
+                  )}
                   <div className="flex items-center gap-1">
                     <Button variant="outline" size="icon" className="h-6 w-6" onClick={() => updateQuantity(item.cart_uid, -1)}>
                       <Minus className="h-3 w-3" />
