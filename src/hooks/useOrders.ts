@@ -50,6 +50,8 @@ export interface OrderItem {
   bundle_variation_id?: string;
   /** What a general (custom) line is, when it has no product. */
   custom_name?: string;
+  /** Given free (price 0) — shown as a gift. */
+  is_gift?: boolean;
 }
 
 export function useOrders(status?: OrderStatus) {

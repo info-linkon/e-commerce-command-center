@@ -876,7 +876,7 @@ const OrderDetail = () => {
               item.product_variations?.sku ||
               undefined;
             return {
-              details: !item.variation_id ? (item.custom_name || "פריט כללי") : `${item.product_variations?.products?.name_ar || item.product_variations?.products?.name || ""}${varName && !["ברירת מחדל", "default"].includes(varName.toLowerCase()) ? ` - ${varName}` : ""}`.trim(),
+              details: (item.is_gift ? "מתנה: " : "") + (!item.variation_id ? (item.custom_name || "פריט כללי") : `${item.product_variations?.products?.name_ar || item.product_variations?.products?.name || ""}${varName && !["ברירת מחדל", "default"].includes(varName.toLowerCase()) ? ` - ${varName}` : ""}`.trim()),
               amount: item.quantity,
               price: Number(item.unit_price),
               catalog_number: varSku,
@@ -916,7 +916,7 @@ const OrderDetail = () => {
               {items.map((item: any) => (
                 <TableRow key={item.id}>
                   <TableCell>
-                    <div>{!item.variation_id ? <>{item.custom_name || "פריט כללי"} <Badge variant="secondary" className="text-[10px] px-1 py-0 mr-1">כללי</Badge></> : (item.product_variations?.products?.name_ar || item.product_variations?.products?.name || "—")}</div>
+                    <div>{!item.variation_id ? <>{item.custom_name || "פריט כללי"} <Badge variant="secondary" className="text-[10px] px-1 py-0 mr-1">כללי</Badge></> : (item.product_variations?.products?.name_ar || item.product_variations?.products?.name || "—")}{item.is_gift && <Badge className="text-[10px] px-1.5 py-0 mr-1">🎁 מתנה</Badge>}</div>
                     {item.product_variations?.products?.name_ar && item.product_variations?.products?.name && (
                       <div className="text-xs text-muted-foreground">{item.product_variations?.products?.name}</div>
                     )}
@@ -964,6 +964,14 @@ const OrderDetail = () => {
                         Number(prod?.sale_price) || 0,
                       ];
                       const original = Math.max(...candidates);
+                      if (item.is_gift) {
+                        return (
+                          <div className="flex flex-col leading-tight">
+                            {original > 0 && <span className="text-xs text-muted-foreground line-through">₪{original.toFixed(2)}</span>}
+                            <span className="text-primary font-medium">מתנה</span>
+                          </div>
+                        );
+                      }
                       const onSale = original > unit + 0.001;
                       return onSale ? (
                         <div className="flex flex-col leading-tight">
@@ -991,6 +999,7 @@ const OrderDetail = () => {
                         Number(pv?.price) || 0,
                         Number(prod?.sale_price) || 0,
                       );
+                      if (item.is_gift) return <span className="text-primary">מתנה</span>;
                       const onSale = original > unit + 0.001;
                       const originalTotal = original * qty;
                       const saved = originalTotal - lineTotal;
@@ -1159,7 +1168,7 @@ const OrderDetail = () => {
             item.product_variations?.sku ||
             undefined;
           return {
-            details: !item.variation_id ? (item.custom_name || "פריט כללי") : `${item.product_variations?.products?.name_ar || item.product_variations?.products?.name || ""}${varName && !["ברירת מחדל", "default"].includes(varName.toLowerCase()) ? ` - ${varName}` : ""}`.trim(),
+            details: (item.is_gift ? "מתנה: " : "") + (!item.variation_id ? (item.custom_name || "פריט כללי") : `${item.product_variations?.products?.name_ar || item.product_variations?.products?.name || ""}${varName && !["ברירת מחדל", "default"].includes(varName.toLowerCase()) ? ` - ${varName}` : ""}`.trim()),
             amount: item.quantity,
             price: Number(item.unit_price),
             catalog_number: varSku,
