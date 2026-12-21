@@ -557,7 +557,9 @@ const PosPage = () => {
           total_price: c.quantity * c.unit_price,
           bundle_variation_id: c.bundle_variation_id || undefined,
           custom_name: c.is_custom ? c.product_name : undefined,
-          is_gift: c.is_gift || undefined,
+          // Always send the same keys on every line: in a bulk insert a key missing on
+          // some lines is sent as NULL for them.
+          is_gift: !!c.is_gift,
         })),
       } as any);
 
