@@ -171,7 +171,11 @@ export function useCreateOrder() {
         const { error: itemsError } = await supabase
           .from("order_items")
           .insert(orderItems);
-        if (itemsError) throw itemsError;
+        if (itemsError) {
+          // Don't leave an empty order shell behind (nothing was paid or deducted yet).
+          await supabase.from("orders").delete().eq("id", order.id);
+          throw itemsError;
+        }
       }
 
       // Split-payment path: caller provided multiple payment lines (POS split mode).
