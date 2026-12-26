@@ -13,9 +13,13 @@ Deno.serve(async (req) => {
 
   try {
     const url = new URL(req.url);
-    // Extract product key from path: /product-share/123 or /product-share/my-slug
+    // Path: /product-share/<product> or /product-share/category/<category>
+    // (number or slug). ?lang=he for links under /he/.
     const segments = url.pathname.split("/").filter(Boolean);
     const productKey = decodeURIComponent(segments[segments.length - 1] || "");
+    const isCategory = segments[segments.length - 2] === "category";
+    const isHe = url.searchParams.get("lang") === "he";
+    const langPrefix = isHe ? "/he" : "";
 
     if (!productKey) {
       return new Response("Missing product key", { status: 400 });
@@ -25,6 +29,10 @@ Deno.serve(async (req) => {
       Deno.env.get("SUPABASE_URL")!,
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
     );
+
+    if (isCategory) {
+      return await categoryPage(supabase, productKey, isHe, langPrefix);
+    }
 
     const isNumeric = /^\d+$/.test(productKey);
     let query = supabase
@@ -50,7 +58,7 @@ Deno.serve(async (req) => {
     const comparePrice = Number((product as any).compare_at_price) || 0;
     const effectivePrice =
       comparePrice > 0 && (salePrice <= 0 || comparePrice < salePrice) ? comparePrice : salePrice;
-    const productUrl = `${siteUrl}/product/${(product as any).slug || product.product_number}`;
+    const productUrl = `${siteUrl}${langPrefix}/product/${(product as any).slug || product.product_number}`;
     const title = product.name_ar
       ? `${product.name_ar} | ${product.name}`
       : product.name;
@@ -60,7 +68,7 @@ Deno.serve(async (req) => {
     const imageUrl = product.image_url || `${siteUrl}/og-image.png`;
 
     const html = `<!DOCTYPE html>
-<html lang="ar" dir="rtl">
+<html lang="${isHe ? "he" : "ar"}" dir="rtl">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -105,6 +113,71 @@ Deno.serve(async (req) => {
     return Response.redirect("https://elwejha.co.il", 302);
   }
 });
+
+const SITE_URL = "https://elwejha.co.il";
+
+/** OG page for a category link: its name, image and description. */
+async function categoryPage(supabase: any, key: string, isHe: boolean, langPrefix: string): Promise<Response> {
+  let q = supabase
+    .from("categories")
+    .select("name, name_he, slug, category_number, image_url, meta_title, meta_title_he, meta_description, meta_description_he");
+  q = /^\d+$/.test(key) ? q.eq("category_number", parseInt(key, 10)) : q.ilike("slug", key);
+  const { data: c, error } = await q.maybeSingle();
+  if (error || !c) return Response.redirect(SITE_URL, 302);
+
+  // categories.name holds the Arabic name, name_he the Hebrew one.
+  const brand = isHe ? "אלוג'הא" : "الوجهة";
+  const name = String((isHe ? c.name_he || c.name : c.name || c.name_he) || "").trim();
+  const metaTitle = String((isHe ? c.meta_title_he || c.meta_title : c.meta_title || c.meta_title_he) || "").trim();
+  const title = metaTitle || `${name} | ${brand}`;
+  const rawDesc = String((isHe ? c.meta_description_he || c.meta_description : c.meta_description || c.meta_description_he) || "");
+  const cleanDesc = stripHtml(rawDesc);
+  const description =
+    (cleanDesc.length > 200 ? cleanDesc.slice(0, 197) + "…" : cleanDesc) ||
+    (isHe ? `${name} — קנו אונליין ב${brand}` : `${name} — تسوّق أونلاين من ${brand}`);
+  const pageUrl = `${SITE_URL}${langPrefix}/category/${c.slug || c.category_number}`;
+  const imageUrl = c.image_url || `${SITE_URL}/og-image.png`;
+
+  const html = `<!DOCTYPE html>
+<html lang="${isHe ? "he" : "ar"}" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${escapeHtml(title)}</title>
+  <meta name="description" content="${escapeHtml(description)}" />
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="${escapeHtml(title)}" />
+  <meta property="og:description" content="${escapeHtml(description)}" />
+  <meta property="og:image" content="${escapeHtml(imageUrl)}" />
+  <meta property="og:url" content="${escapeHtml(pageUrl)}" />
+  <meta property="og:site_name" content="ELWEJHA - الوجهة" />
+
+  <!-- Twitter -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="${escapeHtml(title)}" />
+  <meta name="twitter:description" content="${escapeHtml(description)}" />
+  <meta name="twitter:image" content="${escapeHtml(imageUrl)}" />
+
+  <!-- Redirect real users to the SPA category page -->
+  <meta http-equiv="refresh" content="0;url=${escapeHtml(pageUrl)}" />
+  <link rel="canonical" href="${escapeHtml(pageUrl)}" />
+</head>
+<body>
+  <p>Redirecting to <a href="${escapeHtml(pageUrl)}">${escapeHtml(title)}</a>...</p>
+  <script>window.location.replace(${JSON.stringify(pageUrl)});</script>
+</body>
+</html>`;
+
+  return new Response(html, {
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "public, max-age=3600",
+      ...corsHeaders,
+    },
+  });
+}
 
 function stripHtml(html: string): string {
   return html
