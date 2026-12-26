@@ -38,9 +38,17 @@ jobs:
             RewriteEngine On
             RewriteBase /
 
-            # Social/crawler bots on product links -> dynamic OG tags via edge function
+            # Social/crawler bots on product and category links -> dynamic OG tags
+            # (name, image, description) via the product-share edge function.
+            # Each RewriteRule needs its own RewriteCond.
             RewriteCond %{HTTP_USER_AGENT} (facebookexternalhit|Facebot|Twitterbot|WhatsApp|LinkedInBot|TelegramBot|Slackbot|Discordbot|Pinterest|Google-InspectionTool) [NC]
             RewriteRule ^product/([A-Za-z0-9\-]+)/?$ https://gboskpvfvwrsiqwzpctk.supabase.co/functions/v1/product-share/$1 [R=302,L,QSA]
+            RewriteCond %{HTTP_USER_AGENT} (facebookexternalhit|Facebot|Twitterbot|WhatsApp|LinkedInBot|TelegramBot|Slackbot|Discordbot|Pinterest|Google-InspectionTool) [NC]
+            RewriteRule ^he/product/([A-Za-z0-9\-]+)/?$ https://gboskpvfvwrsiqwzpctk.supabase.co/functions/v1/product-share/$1?lang=he [R=302,L,QSA]
+            RewriteCond %{HTTP_USER_AGENT} (facebookexternalhit|Facebot|Twitterbot|WhatsApp|LinkedInBot|TelegramBot|Slackbot|Discordbot|Pinterest|Google-InspectionTool) [NC]
+            RewriteRule ^category/([A-Za-z0-9\-]+)/?$ https://gboskpvfvwrsiqwzpctk.supabase.co/functions/v1/product-share/category/$1 [R=302,L,QSA]
+            RewriteCond %{HTTP_USER_AGENT} (facebookexternalhit|Facebot|Twitterbot|WhatsApp|LinkedInBot|TelegramBot|Slackbot|Discordbot|Pinterest|Google-InspectionTool) [NC]
+            RewriteRule ^he/category/([A-Za-z0-9\-]+)/?$ https://gboskpvfvwrsiqwzpctk.supabase.co/functions/v1/product-share/category/$1?lang=he [R=302,L,QSA]
 
             # If the request is for an existing file or directory, serve it
             RewriteCond %{REQUEST_FILENAME} !-f

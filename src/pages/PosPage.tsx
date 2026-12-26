@@ -58,6 +58,8 @@ interface GroupedProduct {
   image_url: string | null;
   variations: { id: string; name: string; price: number; bundle_variation_id?: string }[];
   isBundle?: boolean;
+  /** false for a bundle hidden from the website (still sellable at the POS). */
+  isPublished?: boolean;
 }
 
 const PosPage = () => {
@@ -209,7 +211,9 @@ const PosPage = () => {
       const bpvs = allBundles.bundleProductVariations || [];
       for (const bundle of allBundles.bundles) {
         const product = bundle.products as any;
-        if (!product || !product.is_published) continue;
+        // Hidden bundles stay sellable at the POS, like hidden products.
+        if (!product) continue;
+        const isPublished = product.is_published !== false;
         const pid = bundle.product_id;
         // Get the product_variations for this bundle's product
         const productVars = bpvs.filter((pv: any) => pv.product_id === pid);
@@ -224,6 +228,7 @@ const PosPage = () => {
               product_id: pid, product_name: product.name_ar || product.name, image_url: product.image_url, category_id: product.category_id,
               variations: [{ id: firstVar?.id || bundle.id, name: product.name_ar || product.name, price: bundleBasePrice }],
               isBundle: true,
+              isPublished,
             });
           } else {
             // Multiple variations on a simple bundle product — show them all
@@ -231,6 +236,7 @@ const PosPage = () => {
               product_id: pid, product_name: product.name_ar || product.name, image_url: product.image_url, category_id: product.category_id,
               variations: productVars.map((pv: any) => ({ id: pv.id, name: pv.name, price: bundleBasePrice })),
               isBundle: true,
+              isPublished,
             });
           }
         } else {
@@ -246,6 +252,7 @@ const PosPage = () => {
                 return { id: defaultProductVar.id, name: bv.name, price: effectivePrice(bvPrice, bvCompare), bundle_variation_id: bv.id };
               }),
               isBundle: true,
+              isPublished,
             });
           }
         }
@@ -279,7 +286,8 @@ const PosPage = () => {
     const out: BundleComposition[] = [];
     const ids = new Set<string>((allBundles?.bundleProductVariations || []).map((pv: any) => pv.id));
     for (const gp of groupedProducts) {
-      if (!gp.isBundle) continue;
+      // Only bundles live on the website are formed automatically (not hidden drafts).
+      if (!gp.isBundle || gp.isPublished === false) continue;
       const bundle = allBundles?.bundles.find(b => b.product_id === gp.product_id);
       if (!bundle) continue;
       for (const v of gp.variations) {
@@ -821,6 +829,9 @@ const PosPage = () => {
                       <Package className="h-2.5 w-2.5" />
                       מארז
                     </Badge>
+                  )}
+                  {product.isBundle && product.isPublished === false && (
+                    <Badge variant="outline" className="absolute bottom-1 right-1 text-[10px] px-1.5 py-0 bg-background">לא באתר</Badge>
                   )}
                   {outOfStock && (
                     <Badge variant="destructive" className="absolute top-1 left-1 text-[10px] px-1.5 py-0">אזל</Badge>
