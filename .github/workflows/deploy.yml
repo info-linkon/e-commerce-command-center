@@ -5,6 +5,8 @@ on:
   push:
     branches:
       - main        # אם תעבוד על ברנצ' אחר, תשנה כאן
+  # כפתור "Run workflow" ב-GitHub Actions — פריסה מחדש בלחיצה, בלי קומיט
+  workflow_dispatch:
 
 # ביטול אוטומטי של ריצות ישנות כשיש deploy חדש
 concurrency:
