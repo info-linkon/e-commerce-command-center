@@ -2,7 +2,8 @@ import { useState, useMemo } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Plus, Search, Package, X } from "lucide-react";
+import { Plus, Search, Package, X, Gift } from "lucide-react";
+import { Checkbox } from "@/components/ui/checkbox";
 import { supabase } from "@/integrations/supabase/client";
 import { useProducts } from "@/hooks/useProducts";
 import { useBundles } from "@/hooks/useBundles";
@@ -25,6 +26,7 @@ export default function AddOrderItemDialog({ orderId, assignedWarehouseId, onAdd
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
   const [selectedVariationId, setSelectedVariationId] = useState<string>("");
   const [quantity, setQuantity] = useState(1);
+  const [isGift, setIsGift] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [variations, setVariations] = useState<any[]>([]);
   const [loadingVars, setLoadingVars] = useState(false);
@@ -67,6 +69,7 @@ export default function AddOrderItemDialog({ orderId, assignedWarehouseId, onAdd
     setSelectedProductId(null);
     setSelectedVariationId("");
     setQuantity(1);
+    setIsGift(false);
     setVariations([]);
   };
 
@@ -78,7 +81,8 @@ export default function AddOrderItemDialog({ orderId, assignedWarehouseId, onAdd
     setSubmitting(true);
     try {
       const variation = variations.find((v) => v.id === selectedVariationId);
-      const unitPrice = Number(variation?.price || 0);
+      // A gift is added at price 0 and marked is_gift (shown as "מתנה"); stock is still deducted.
+      const unitPrice = isGift ? 0 : Number(variation?.price || 0);
       const totalPrice = unitPrice * quantity;
 
       // Check if it's a bundle
@@ -106,6 +110,7 @@ export default function AddOrderItemDialog({ orderId, assignedWarehouseId, onAdd
           unit_price: unitPrice,
           total_price: totalPrice,
           bundle_variation_id: bundleVariationId,
+          is_gift: isGift,
         })
         .select()
         .single();
@@ -162,7 +167,7 @@ export default function AddOrderItemDialog({ orderId, assignedWarehouseId, onAdd
             quantity_after: newQty,
             action_type: "sale",
             reference_id: orderId,
-            notes: `הוספת פריט להזמנה`,
+            notes: isGift ? `הוספת מתנה להזמנה` : `הוספת פריט להזמנה`,
           });
         }
         syncMultipleStockToWoo(components.map((c) => c.variation_id));
@@ -193,7 +198,7 @@ export default function AddOrderItemDialog({ orderId, assignedWarehouseId, onAdd
       qc.invalidateQueries({ queryKey: ["orders", orderId] });
       qc.invalidateQueries({ queryKey: ["picking_items", orderId] });
       qc.invalidateQueries({ queryKey: ["inventory"] });
-      toast.success("הפריט נוסף להזמנה");
+      toast.success(isGift ? "המתנה נוספה להזמנה" : "הפריט נוסף להזמנה");
       reset();
       setOpen(false);
       onAdded?.();
@@ -302,10 +307,32 @@ export default function AddOrderItemDialog({ orderId, assignedWarehouseId, onAdd
               />
             </div>
 
+            <label className={`flex items-center gap-2 rounded-lg border p-3 cursor-pointer transition-colors ${isGift ? "border-primary bg-primary/5" : "border-border"}`}>
+              <Checkbox checked={isGift} onCheckedChange={(c) => setIsGift(!!c)} />
+              <Gift className="h-4 w-4 text-primary" />
+              <div className="flex-1">
+                <div className="text-sm font-medium">מתנה</div>
+                <div className="text-xs text-muted-foreground">יתווסף במחיר ₪0 ויופיע כ"מתנה" בהזמנה, בחשבונית ובסיכום ללקוח. המלאי יורד כרגיל.</div>
+              </div>
+              {(() => {
+                const v = variations.find((x) => x.id === selectedVariationId);
+                const price = Number(v?.price || 0) * quantity;
+                if (!v) return null;
+                return isGift ? (
+                  <div className="text-left leading-tight">
+                    <div className="text-xs text-muted-foreground line-through">₪{price.toFixed(2)}</div>
+                    <div className="text-sm font-semibold text-primary">מתנה</div>
+                  </div>
+                ) : (
+                  <div className="text-sm font-semibold">₪{price.toFixed(2)}</div>
+                );
+              })()}
+            </label>
+
             <div className="flex gap-2 justify-end">
               <Button variant="outline" onClick={() => { setSelectedProductId(null); setVariations([]); }}>חזור</Button>
               <Button onClick={handleAdd} disabled={!selectedVariationId || submitting}>
-                {submitting ? "מוסיף..." : "הוסף להזמנה"}
+                {submitting ? "מוסיף..." : isGift ? "הוסף כמתנה" : "הוסף להזמנה"}
               </Button>
             </div>
           </div>
