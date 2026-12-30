@@ -91,3 +91,31 @@ jobs:
             local-dir: dist/
             server-dir: /
             dangerous-clean-slate: true
+
+      # After the upload: inner pages must load. If .htaccess didn't take (every
+      # page but the home page returns 404, as on 2026-12-30), re-upload it once;
+      # if they still 404, fail the run so it shows red and GitHub emails.
+      - name: Verify inner pages (re-upload .htaccess once if they 404)
+        env:
+          FTP_USER: ${{ secrets.FTP_USERNAME }}
+          FTP_PASS: ${{ secrets.FTP_PASSWORD }}
+        run: |
+          check() {
+            ok=0
+            for p in /crm /crm/auth; do
+              code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "https://elwejha.co.il${p}?deploy_check=${GITHUB_RUN_ID}-$RANDOM")
+              echo "${p} -> ${code}"
+              [ "$code" = "200" ] || ok=1
+            done
+            return $ok
+          }
+          sleep 10
+          if check; then echo "Inner pages OK"; exit 0; fi
+
+          echo "::warning::Inner pages return 404 — re-uploading .htaccess"
+          curl -sS --max-time 60 -T dist/.htaccess --user "${FTP_USER}:${FTP_PASS}" "ftp://${FTP_SERVER_TARGET}/.htaccess"
+          sleep 15
+          if check; then echo "Fixed by re-uploading .htaccess"; exit 0; fi
+
+          echo "::error::Inner pages (/crm) still return 404 after re-uploading .htaccess. Check the hosting (LiteSpeed) or run the workflow again."
+          exit 1
